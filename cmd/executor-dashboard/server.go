@@ -101,12 +101,7 @@ func defaultSessionStorePath(databasePath string) string {
 
 func newDashboard(config executor.Config, logLevel slog.Level, sessionStorePath string) (*dashboard, error) {
 	settings := sessions.DefaultAccountSettings()
-	settings.DatabasePath = config.DatabasePath
-	settings.RootPath = config.RootPath
-	settings.FileExplorerURL = config.FileExplorerURL
-	settings.GatewayURL = config.GatewayURL
-	settings.AgentID = config.AgentID
-	settings.Subdirectory = config.Subdirectory
+	settings.Settings = config.Settings
 	return newDashboardWithAccountSettings(config, logLevel, sessionStorePath, settings)
 }
 
@@ -134,12 +129,7 @@ func newDashboardWithAccountSettings(config executor.Config, logLevel slog.Level
 		_ = store.Close()
 		return nil, fmt.Errorf("task session metadata database must be separate from the fileexplorer database")
 	}
-	config.DatabasePath = account.DatabasePath
-	config.RootPath = account.RootPath
-	config.Subdirectory = account.Subdirectory
-	config.FileExplorerURL = account.FileExplorerURL
-	config.GatewayURL = account.GatewayURL
-	config.AgentID = account.AgentID
+	config.Settings = account.Settings
 	if err := store.RecoverInterrupted(context.Background()); err != nil {
 		_ = store.Close()
 		return nil, err
@@ -237,12 +227,7 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 		return
 	}
 	config := d.config
-	config.DatabasePath = settings.DatabasePath
-	config.RootPath = settings.RootPath
-	config.Subdirectory = settings.Subdirectory
-	config.FileExplorerURL = settings.FileExplorerURL
-	config.GatewayURL = settings.GatewayURL
-	config.AgentID = settings.AgentID
+	config.Settings = settings.Settings
 	controller, err := newExecutorController(config, d.logLevel, d.store, d.account.ID)
 	if err != nil {
 		redirectSettings(w, r, err)
@@ -288,9 +273,9 @@ func accountSettingsFromForm(r *http.Request) (sessions.AccountSettings, error) 
 }
 
 func accountSettingsEqual(a, b sessions.AccountSettings) bool {
-	return a.Host == b.Host && a.Port == b.Port && a.DatabasePath == b.DatabasePath && a.RootPath == b.RootPath &&
-		a.FileExplorerURL == b.FileExplorerURL && a.GatewayURL == b.GatewayURL && a.AgentID == b.AgentID && a.Subdirectory == b.Subdirectory &&
-		a.Instructions == b.Instructions && a.AppendNearestInstructions == b.AppendNearestInstructions
+	a.ID = ""
+	b.ID = ""
+	return a == b
 }
 
 func redirectSettings(w http.ResponseWriter, r *http.Request, err error) {

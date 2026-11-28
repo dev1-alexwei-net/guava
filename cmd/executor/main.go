@@ -15,6 +15,7 @@ import (
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 	"github.com/dev1-alexwei-net/guava/executor"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 )
 
 func main() {
@@ -58,13 +59,11 @@ func run() error {
 	}
 
 	runner, err := executor.New(executor.Config{
-		DatabasePath:     *databasePath,
-		RootPath:         *rootPath,
-		Subdirectory:     *subdirectory,
+		Settings: launchsettings.Settings{
+			DatabasePath: *databasePath, RootPath: *rootPath, Subdirectory: *subdirectory,
+			GatewayURL: *gatewayURL, FileExplorerURL: *fileExplorerURL, AgentID: *agentID,
+		},
 		InstructionsPath: *instructionsPath,
-		GatewayURL:       *gatewayURL,
-		FileExplorerURL:  *fileExplorerURL,
-		AgentID:          *agentID,
 		AuthToken:        os.Getenv("OPENCLAW_AUTH_TOKEN"),
 		HTTPClient:       newGatewayHTTPClient(*verifyTLS),
 		Logger:           newLogger(os.Stderr, parsedLogLevel),

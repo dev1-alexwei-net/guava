@@ -1,21 +1,57 @@
 package executor
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 )
 
 func validConfig() Config {
 	return Config{
-		DatabasePath:     "/tmp/fileexplorer.sqlite",
-		RootPath:         "/tmp/files",
-		InstructionsPath: "",
-		GatewayURL:       "http://127.0.0.1:18789/",
-		FileExplorerURL:  "http://127.0.0.1:8080/",
-		AgentID:          "default",
+		Settings: launchsettings.Settings{
+			DatabasePath: "/tmp/fileexplorer.sqlite", RootPath: "/tmp/files",
+			GatewayURL: "http://127.0.0.1:18789/", FileExplorerURL: "http://127.0.0.1:8080/", AgentID: "default",
+		},
+	}
+}
+
+func TestLaunchSettingsProjectionPreservesRuntimeConfig(t *testing.T) {
+	config := validConfig()
+	client := &http.Client{}
+	logger := slog.Default()
+	progressCalled := false
+	config.AuthToken = "runtime-secret"
+	config.HTTPClient = client
+	config.Logger = logger
+	config.CLIArgs = "executor-dashboard -agent-id before"
+	config.CompletedPaths = []string{"done.txt"}
+	config.InitialPending = []string{"pending.txt"}
+	config.OnFileProgress = func(string, bool) { progressCalled = true }
+	config.OnPendingFiles = func([]string) error { return nil }
+
+	settings := launchsettings.Settings{
+		DatabasePath: "/new/index.sqlite", RootPath: "/new/files", Subdirectory: "docs",
+		FileExplorerURL: "https://files.example", GatewayURL: "https://gateway.example", AgentID: "writer",
+	}
+	updated := config
+	updated.Settings = settings
+	if updated.Settings != settings {
+		t.Fatalf("shared settings = %+v, want %+v", updated.Settings, settings)
+	}
+	if config.DatabasePath != "/tmp/fileexplorer.sqlite" || config.AgentID != "default" {
+		t.Fatalf("WithLaunchSettings mutated its receiver: %+v", config)
+	}
+	if updated.AuthToken != "runtime-secret" || updated.HTTPClient != client || updated.Logger != logger ||
+		updated.CLIArgs != config.CLIArgs || updated.CompletedPaths[0] != "done.txt" || updated.InitialPending[0] != "pending.txt" {
+		t.Fatalf("runtime-only config was not preserved: %+v", updated)
+	}
+	updated.OnFileProgress("x", true)
+	if !progressCalled || updated.OnPendingFiles == nil {
+		t.Fatal("runtime callbacks were not preserved")
 	}
 }
 

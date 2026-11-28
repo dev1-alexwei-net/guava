@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dev1-alexwei-net/guava/executor"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"github.com/dev1-alexwei-net/guava/sessions"
 )
 
@@ -31,12 +32,11 @@ func testConfig(t *testing.T, databasePath string) executor.Config {
 	t.Helper()
 	rootPath := t.TempDir()
 	return executor.Config{
-		DatabasePath:     databasePath,
-		RootPath:         rootPath,
+		Settings: launchsettings.Settings{
+			DatabasePath: databasePath, RootPath: rootPath, GatewayURL: "http://127.0.0.1:18789",
+			FileExplorerURL: "http://127.0.0.1:8080", AgentID: "executor-agent",
+		},
 		InstructionsPath: filepath.Join(rootPath, "instructions.md"),
-		GatewayURL:       "http://127.0.0.1:18789",
-		FileExplorerURL:  "http://127.0.0.1:8080",
-		AgentID:          "executor-agent",
 		CLIArgs:          rawCLIArgs,
 	}
 }
@@ -1258,6 +1258,117 @@ func TestPendingReporterRefreshesDashboardQueueAndOrigins(t *testing.T) {
 	}
 	if got[0].Origin != sessions.OriginNew || got[1].Origin != sessions.OriginCarried || got[2].Origin != sessions.OriginNew {
 		t.Errorf("refreshed origins = %s, %s, %s, want new, carried, new", got[0].Origin, got[1].Origin, got[2].Origin)
+	}
+}
+
+func TestAccountSettingsEqualityIgnoresIdentityAndIncludesEditableFields(t *testing.T) {
+	base := sessions.DefaultAccountSettings()
+	base.ID = "account-one"
+	if !accountSettingsEqual(base, sessions.AccountSettings{ID: "account-two", Host: base.Host, Port: base.Port,
+		Settings: base.Settings, Instructions: base.Instructions, AppendNearestInstructions: base.AppendNearestInstructions}) {
+		t.Fatal("account identity alone must not count as a settings change")
+	}
+
+	mutations := []struct {
+		name   string
+		change func(*sessions.AccountSettings)
+	}{
+		{"host", func(a *sessions.AccountSettings) { a.Host += "-changed" }},
+		{"port", func(a *sessions.AccountSettings) { a.Port = "8082" }},
+		{"database path", func(a *sessions.AccountSettings) { a.DatabasePath += ".new" }},
+		{"root path", func(a *sessions.AccountSettings) { a.RootPath += "/new" }},
+		{"fileexplorer URL", func(a *sessions.AccountSettings) { a.FileExplorerURL += "/new" }},
+		{"Gateway URL", func(a *sessions.AccountSettings) { a.GatewayURL += "/new" }},
+		{"agent ID", func(a *sessions.AccountSettings) { a.AgentID += "-new" }},
+		{"subdirectory", func(a *sessions.AccountSettings) { a.Subdirectory = "docs" }},
+		{"instructions", func(a *sessions.AccountSettings) { a.Instructions += " changed" }},
+		{"append-nearest", func(a *sessions.AccountSettings) { a.AppendNearestInstructions = !a.AppendNearestInstructions }},
+	}
+	for _, mutation := range mutations {
+		t.Run(mutation.name, func(t *testing.T) {
+			changed := base
+			mutation.change(&changed)
+			if accountSettingsEqual(base, changed) {
+				t.Fatal("changed editable setting was treated as unchanged")
+			}
+		})
+	}
+}
+
+func TestSharedSettingsAssignmentPreservesAccountOnlyValues(t *testing.T) {
+	account := sessions.AccountSettings{
+		ID: "account-id", Host: "127.0.0.1", Port: "8081", Instructions: "account prompt",
+		AppendNearestInstructions: true,
+	}
+	want := launchsettings.Settings{
+		DatabasePath: "/data/index.sqlite", RootPath: "/data/files", Subdirectory: "docs",
+		FileExplorerURL: "https://files.example", GatewayURL: "https://gateway.example", AgentID: "writer",
+	}
+	account.Settings = want
+	config := testConfig(t, "/old/index.sqlite")
+	config.Settings = account.Settings
+	if config.Settings != want {
+		t.Fatalf("runtime settings = %+v, want %+v", config.Settings, want)
+	}
+	if account.ID != "account-id" || account.Host != "127.0.0.1" || account.Port != "8081" ||
+		account.Instructions != "account prompt" || !account.AppendNearestInstructions {
+		t.Fatalf("launch settings changed account-only values: %+v", account)
+	}
+}
+
+func TestSaveSettingsPreservesIdentityOnNoopAndRollsBackInvalidRuntimeConfig(t *testing.T) {
+	dir := t.TempDir()
+	databasePath := filepath.Join(dir, "fileexplorer.sqlite")
+	createManifestFixture(t, databasePath, nil, nil)
+	config := testConfig(t, databasePath)
+	config.AuthToken = "runtime-secret"
+	app, err := newDashboard(config, slog.LevelInfo, filepath.Join(dir, "sessions.sqlite"))
+	if err != nil {
+		t.Fatalf("newDashboard: %v", err)
+	}
+	defer app.Close()
+
+	post := func(account sessions.AccountSettings, gatewayURL string) *httptest.ResponseRecorder {
+		t.Helper()
+		form := url.Values{
+			"host": {account.Host}, "port": {account.Port}, "database_path": {account.DatabasePath},
+			"root_path": {account.RootPath}, "fileexplorer_url": {account.FileExplorerURL},
+			"gateway_url": {gatewayURL}, "agent_id": {account.AgentID},
+			"subdirectory": {account.Subdirectory}, "instructions": {account.Instructions},
+		}
+		if account.AppendNearestInstructions {
+			form.Set("append_nearest_instructions", "on")
+		}
+		req := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response := httptest.NewRecorder()
+		app.ServeHTTP(response, req)
+		return response
+	}
+
+	original := app.account
+	response := post(original, original.GatewayURL)
+	if !strings.Contains(response.Header().Get("Location"), "notice=settings_unchanged") || app.account.ID != original.ID {
+		t.Fatalf("unchanged settings response/account = %d %q / %q; account identity should remain", response.Code, response.Header().Get("Location"), app.account.ID)
+	}
+
+	changed := original
+	changed.AgentID = "writer"
+	response = post(changed, changed.GatewayURL)
+	if !strings.Contains(response.Header().Get("Location"), "notice=settings_saved") || app.account.ID == original.ID ||
+		app.account.AgentID != changed.AgentID || app.config.AgentID != changed.AgentID {
+		t.Fatalf("changed settings were not replaced: %d %q, account=%+v runtime agent=%q", response.Code, response.Header().Get("Location"), app.account, app.config.AgentID)
+	}
+
+	// The form accepts this URL, while executor validation rejects credentials
+	// embedded in the URL. Rejection must happen before account replacement.
+	updated := app.account
+	response = post(updated, "https://user:pass@gateway.example")
+	if !strings.Contains(response.Header().Get("Location"), "error=") || app.account.ID != updated.ID || app.config.GatewayURL != updated.GatewayURL {
+		t.Fatalf("invalid runtime config changed account/controller: %d %q, account ID=%q runtime URL=%q", response.Code, response.Header().Get("Location"), app.account.ID, app.config.GatewayURL)
+	}
+	if app.config.AuthToken != "runtime-secret" {
+		t.Fatal("account projection changed the runtime authentication token")
 	}
 }
 

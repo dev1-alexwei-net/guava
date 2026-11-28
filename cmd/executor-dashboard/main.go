@@ -18,6 +18,7 @@ import (
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 	"github.com/dev1-alexwei-net/guava/executor"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"github.com/dev1-alexwei-net/guava/sessions"
 	"github.com/gin-gonic/gin"
 )
@@ -65,22 +66,19 @@ func run() error {
 	}
 
 	config := executor.Config{
-		DatabasePath:     *databasePath,
-		RootPath:         *rootPath,
-		Subdirectory:     *subdirectory,
+		Settings: launchsettings.Settings{
+			DatabasePath: *databasePath, RootPath: *rootPath, Subdirectory: *subdirectory,
+			GatewayURL: *gatewayURL, FileExplorerURL: *fileExplorerURL, AgentID: *agentID,
+		},
 		InstructionsPath: *instructionsPath,
-		GatewayURL:       *gatewayURL,
-		FileExplorerURL:  *fileExplorerURL,
-		AgentID:          *agentID,
 		AuthToken:        os.Getenv("OPENCLAW_AUTH_TOKEN"),
 		HTTPClient:       conversations.NewGatewayHTTPClient(*verifyTLS),
 		CLIArgs:          strings.Join(os.Args, " "),
 	}
-	initialSettings := sessions.AccountSettings{
-		Host: *host, Port: *port, DatabasePath: *databasePath, RootPath: *rootPath,
-		FileExplorerURL: *fileExplorerURL, GatewayURL: *gatewayURL,
-		AgentID: *agentID, Subdirectory: *subdirectory,
-	}
+	initialSettings := sessions.DefaultAccountSettings()
+	initialSettings.Host = *host
+	initialSettings.Port = *port
+	initialSettings.Settings = config.Settings
 	app, err := newDashboardWithAccountSettings(config, parsedLogLevel, strings.TrimSpace(*sessionStorePath), initialSettings, *accountFlow)
 	if err != nil {
 		return fmt.Errorf("configure executor dashboard: %w", err)

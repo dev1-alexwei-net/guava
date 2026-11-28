@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -767,7 +768,7 @@ func TestEnsureAccountInitializesOnceAndPreservesExistingRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := AccountSettings{Host: "127.0.0.2", Port: "8090", DatabasePath: "/data/index.sqlite", RootPath: "/data/files", GatewayURL: "http://gateway:18789", AgentID: "writer"}
+	initial := AccountSettings{Host: "127.0.0.2", Port: "8090", Settings: launchsettings.Settings{DatabasePath: "/data/index.sqlite", RootPath: "/data/files", GatewayURL: "http://gateway:18789", AgentID: "writer"}}
 	first, err := store.EnsureAccount(context.Background(), initial)
 	if err != nil {
 		t.Fatal(err)
@@ -788,7 +789,7 @@ func TestEnsureAccountInitializesOnceAndPreservesExistingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	changed := AccountSettings{Host: "0.0.0.0", Port: "80", DatabasePath: "/changed.sqlite", RootPath: "/changed"}
+	changed := AccountSettings{Host: "0.0.0.0", Port: "80", Settings: launchsettings.Settings{DatabasePath: "/changed.sqlite", RootPath: "/changed"}}
 	second, err := store.EnsureAccount(context.Background(), changed)
 	if err != nil {
 		t.Fatal(err)
@@ -1116,7 +1117,7 @@ func TestReplaceAccountChangesIdentityAndRemovesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.ReplaceAccount(ctx, old.ID, AccountSettings{Host: "0.0.0.0", Port: "8082", AgentID: "writer", Instructions: "Review each file carefully.", AppendNearestInstructions: false})
+	updated, err := store.ReplaceAccount(ctx, old.ID, AccountSettings{Host: "0.0.0.0", Port: "8082", Settings: launchsettings.Settings{AgentID: "writer"}, Instructions: "Review each file carefully.", AppendNearestInstructions: false})
 	if err != nil {
 		t.Fatal(err)
 	}

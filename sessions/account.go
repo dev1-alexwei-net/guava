@@ -227,36 +227,22 @@ func (s *Store) DeleteAccount(ctx context.Context, accountID string) error {
 // migrateAccountInstructions adds instruction preferences to account stores
 // created before those settings were persisted.
 func (s *Store) migrateAccountInstructions() error {
-	columns := make(map[string]bool)
-	rows, err := s.db.Query(`PRAGMA table_info(executor_accounts)`)
+	hasInstructions, err := s.hasColumn("executor_accounts", "instructions")
 	if err != nil {
 		return fmt.Errorf("inspect executor_accounts schema: %w", err)
 	}
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, colType string
-		var dflt any
-		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("inspect executor_accounts schema: %w", err)
-		}
-		columns[name] = true
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return fmt.Errorf("inspect executor_accounts schema: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("inspect executor_accounts schema: %w", err)
-	}
-	if !columns["instructions"] {
+	if !hasInstructions {
 		instructions, _ := conversations.LookupConstant(conversations.InstructionsKey)
 		quoted := "'" + strings.ReplaceAll(instructions, "'", "''") + "'"
 		if _, err := s.db.Exec(`ALTER TABLE executor_accounts ADD COLUMN instructions TEXT NOT NULL DEFAULT ` + quoted); err != nil {
 			return fmt.Errorf("add account instructions: %w", err)
 		}
 	}
-	if !columns["append_nearest_instructions"] {
+	hasAppendNearestInstructions, err := s.hasColumn("executor_accounts", "append_nearest_instructions")
+	if err != nil {
+		return fmt.Errorf("inspect executor_accounts schema: %w", err)
+	}
+	if !hasAppendNearestInstructions {
 		if _, err := s.db.Exec(`ALTER TABLE executor_accounts ADD COLUMN append_nearest_instructions INTEGER NOT NULL DEFAULT 1`); err != nil {
 			return fmt.Errorf("add nearest instructions preference: %w", err)
 		}

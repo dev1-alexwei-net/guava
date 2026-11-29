@@ -75,7 +75,6 @@ func (i *fileIndex) FilePaths(ctx context.Context, root string) ([]string, error
 	}
 	var paths []string
 	for _, file := range files {
-		//paths[n] = file.path
 		if strings.HasPrefix(file.path, root) && file.path != "" && file.path != root {
 			paths = append(paths, file.path)
 		}

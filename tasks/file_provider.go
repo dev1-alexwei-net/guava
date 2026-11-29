@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 )
@@ -22,7 +21,8 @@ type FileProviderConfig struct {
 	DatabasePath string
 	// RootPath is the filesystem root containing indexed files.
 	RootPath string
-	// InstructionsPath is used when no indexed ancestor instructions.md exists.
+	// InstructionsPath is intended as the fallback when no indexed ancestor
+	// instructions.md exists. Loading this fallback is tracked in #458.
 	InstructionsPath string
 	// FileExplorerURL is the fileexplorer base URL refreshed before each task selection.
 	FileExplorerURL string
@@ -52,21 +52,17 @@ type FileProviderConfig struct {
 // FileProvider implements TaskProvider for files indexed by fileexplorer.
 // It owns its index and rooted reader; callers must Close it after iteration.
 type FileProvider struct {
-	ctx              context.Context
-	index            *fileIndex
-	reader           *rootedFileReader
-	refresher        *HTTPRefresher
-	queue            *WorkQueue
-	instructionsPath string
-	subdirectory     string
-	logger           *slog.Logger
-	completed        map[string]struct{}
-	onPendingFiles   func([]string) error
+	ctx            context.Context
+	index          *fileIndex
+	reader         *rootedFileReader
+	refresher      *HTTPRefresher
+	queue          *WorkQueue
+	subdirectory   string
+	logger         *slog.Logger
+	completed      map[string]struct{}
+	onPendingFiles func([]string) error
 
-	fallbackMu           sync.Mutex
-	fallbackLoaded       bool
-	fallbackInstructions string
-	closed               bool
+	closed bool
 }
 
 var _ conversations.TaskProvider = (*FileProvider)(nil)
@@ -86,7 +82,6 @@ func NewFileProvider(ctx context.Context, config FileProviderConfig) (*FileProvi
 	}{
 		{"database path", config.DatabasePath},
 		{"filesystem root", config.RootPath},
-		//{"subdirectory root", config.Subdirectory}, // not validate this yet
 		{"fileexplorer URL", config.FileExplorerURL},
 	} {
 		if strings.TrimSpace(field.value) == "" {
@@ -127,22 +122,21 @@ func NewFileProvider(ctx context.Context, config FileProviderConfig) (*FileProvi
 		completed[path] = struct{}{}
 	}
 	return &FileProvider{
-		ctx:              ctx,
-		index:            index,
-		reader:           reader,
-		refresher:        refresher,
-		queue:            queue,
-		instructionsPath: config.InstructionsPath,
-		subdirectory:     config.Subdirectory,
-		logger:           config.Logger,
-		completed:        completed,
-		onPendingFiles:   config.OnPendingFiles,
+		ctx:            ctx,
+		index:          index,
+		reader:         reader,
+		refresher:      refresher,
+		queue:          queue,
+		subdirectory:   config.Subdirectory,
+		logger:         config.Logger,
+		completed:      completed,
+		onPendingFiles: config.OnPendingFiles,
 	}, nil
 }
 
 // Tasks refreshes the manifest and yields each newly discovered file task in
 // deterministic queue order. Instruction files are inputs to other tasks,
-// never work items. A false callback return stops iteration, leaving that task
+// never work items. A callback error stops iteration and leaves that task
 // pending if this provider is used again.
 func (p *FileProvider) Tasks(fn func(conversations.Task) error) error {
 	if p == nil || p.closed {
@@ -221,9 +215,6 @@ func (p *FileProvider) Tasks(fn func(conversations.Task) error) error {
 		}
 
 		task := p.newFileTask(file)
-		//if !fn(task) {
-		//	return nil
-		//}
 		err = fn(task)
 		if err != nil {
 			return err

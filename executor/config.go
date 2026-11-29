@@ -32,8 +32,9 @@ type Config struct {
 	// sees the full index.
 	Subdirectory string
 
-	// InstructionsPath is the fallback instructions file used when the index has no
-	// ancestor instructions.md for a target file.
+	// InstructionsPath is intended as the fallback when the index has no
+	// ancestor instructions.md for a target file. Loading this fallback is
+	// tracked in #458.
 	InstructionsPath string
 
 	// GatewayURL is the OpenClaw Gateway base URL, without the /v1/responses path.

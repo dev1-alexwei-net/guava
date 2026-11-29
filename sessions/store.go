@@ -233,28 +233,8 @@ func OpenStore(path string) (*Store, error) {
 // before saved sessions were account-scoped. Legacy rows are associated when
 // EnsureAccount initializes or loads the active account.
 func (s *Store) migrateSessionAccount() error {
-	hasAccountID := false
-	rows, err := s.db.Query(`PRAGMA table_info(task_sessions)`)
+	hasAccountID, err := s.hasColumn("task_sessions", "account_id")
 	if err != nil {
-		return fmt.Errorf("inspect task_sessions schema: %w", err)
-	}
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, colType string
-		var dflt any
-		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("inspect task_sessions schema: %w", err)
-		}
-		if name == "account_id" {
-			hasAccountID = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return fmt.Errorf("inspect task_sessions schema: %w", err)
-	}
-	if err := rows.Close(); err != nil {
 		return fmt.Errorf("inspect task_sessions schema: %w", err)
 	}
 	if !hasAccountID {
@@ -270,28 +250,7 @@ func (s *Store) migrateSessionAccount() error {
 // reclassifies them against the current manifest before it starts, so the
 // default only matters for sessions that are inspected without resuming.
 func (s *Store) migrateFileProgressOrigin() error {
-	hasOrigin := false
-	rows, err := s.db.Query(`PRAGMA table_info(session_file_progress)`)
-	if err != nil {
-		return fmt.Errorf("inspect session_file_progress schema: %w", err)
-	}
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notnull int
-		var dflt any
-		var pk int
-		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("inspect session_file_progress schema: %w", err)
-		}
-		if name == "origin" {
-			hasOrigin = true
-		}
-	}
-	if err := rows.Err(); err == nil {
-		err = rows.Close()
-	}
+	hasOrigin, err := s.hasColumn("session_file_progress", "origin")
 	if err != nil {
 		return fmt.Errorf("inspect session_file_progress schema: %w", err)
 	}
@@ -305,6 +264,16 @@ func (s *Store) migrateFileProgressOrigin() error {
 		return fmt.Errorf("add origin column to session_file_progress: %w", err)
 	}
 	return nil
+}
+
+// hasColumn checks a SQLite table's schema without interpolating identifiers.
+// Scanning the scalar result closes the query before a migration runs DDL.
+func (s *Store) hasColumn(table, column string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)
+	`, table, column).Scan(&exists)
+	return exists, err
 }
 
 // Create stores a new record and returns it with a stable ID and timestamps.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -771,6 +772,112 @@ func TestOpenStoreMigratesAccountInstructionPreferences(t *testing.T) {
 	defaults := DefaultAccountSettings()
 	if account.Instructions != defaults.Instructions || !account.AppendNearestInstructions {
 		t.Errorf("migrated instruction settings = %q/%t, want %q/true", account.Instructions, account.AppendNearestInstructions, defaults.Instructions)
+	}
+}
+
+func TestOpenStoreMigratesPartiallyUpgradedSchemaIdempotently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "partially-upgraded.sqlite")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+		CREATE TABLE task_sessions (
+			id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, root_directory TEXT NOT NULL,
+			subdirectory TEXT NOT NULL, database_file TEXT NOT NULL,
+			status TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+			started_at INTEGER, finished_at INTEGER, last_error TEXT NOT NULL DEFAULT ''
+		);
+		INSERT INTO task_sessions
+			(id, agent_id, root_directory, subdirectory, database_file, status, created_at, updated_at)
+		VALUES ('legacy-session', 'agent', '/files', 'docs', '/index.sqlite', 'paused', 11, 12);
+		CREATE TABLE session_file_progress (
+			session_id TEXT NOT NULL, file_path TEXT NOT NULL, status TEXT NOT NULL,
+			updated_at INTEGER NOT NULL, PRIMARY KEY (session_id, file_path)
+		);
+		INSERT INTO session_file_progress (session_id, file_path, status, updated_at)
+		VALUES ('legacy-session', 'keep.txt', 'pending', 13);
+		CREATE TABLE executor_accounts (
+			id TEXT PRIMARY KEY, singleton INTEGER NOT NULL UNIQUE,
+			host TEXT NOT NULL, port TEXT NOT NULL, database_path TEXT NOT NULL,
+			root_path TEXT NOT NULL, fileexplorer_url TEXT NOT NULL, gateway_url TEXT NOT NULL,
+			agent_id TEXT NOT NULL, subdirectory TEXT NOT NULL, instructions TEXT NOT NULL,
+			created_at INTEGER NOT NULL
+		);
+		INSERT INTO executor_accounts VALUES
+			('legacy-account', 1, '127.0.0.1', '8081', 'index.sqlite', '.',
+			 'http://127.0.0.1:8080', 'http://127.0.0.1:18789', 'main', '',
+			 'Keep these ''quoted'' instructions', 14);
+	`)
+	if err != nil {
+		_ = legacy.Close()
+		t.Fatalf("seed partial legacy schema: %v", err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err := OpenStore(path)
+		if err != nil {
+			t.Fatalf("OpenStore attempt %d: %v", attempt+1, err)
+		}
+		record, err := store.Get(context.Background(), "legacy-session")
+		if err != nil {
+			t.Fatalf("load preserved session: %v", err)
+		}
+		wantAccountID := ""
+		if attempt > 0 {
+			wantAccountID = "legacy-account"
+		}
+		if record.AgentID != "agent" || record.RootDirectory != "/files" || record.Subdirectory != "docs" ||
+			record.DatabaseFile != "/index.sqlite" || record.Status != StatusPaused ||
+			record.CreatedAt.UnixNano() != 11 || record.UpdatedAt.UnixNano() != 12 || record.AccountID != wantAccountID {
+			t.Errorf("migrated session = %+v, want original data with account ID %q", record, wantAccountID)
+		}
+		account, err := store.EnsureAccount(context.Background(), AccountSettings{})
+		if err != nil {
+			t.Fatalf("load preserved account: %v", err)
+		}
+		if account.ID != "legacy-account" || account.Instructions != "Keep these 'quoted' instructions" || !account.AppendNearestInstructions {
+			t.Errorf("migrated account = %+v, want original instructions and default true preference", account)
+		}
+		var path, status, origin string
+		if err := store.db.QueryRow(`SELECT file_path, status, origin FROM session_file_progress WHERE session_id = 'legacy-session'`).Scan(&path, &status, &origin); err != nil {
+			t.Fatalf("load preserved file progress: %v", err)
+		}
+		if path != "keep.txt" || status != "pending" || origin != string(OriginNew) {
+			t.Errorf("migrated file progress = %s/%s/%s, want keep.txt/pending/new", path, status, origin)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestMigrationsPropagateSchemaQueryErrors(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name string
+		fn   func() error
+	}{
+		{name: "session account", fn: store.migrateSessionAccount},
+		{name: "file progress origin", fn: store.migrateFileProgressOrigin},
+		{name: "account instructions", fn: store.migrateAccountInstructions},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := test.fn()
+			if err == nil || !strings.Contains(err.Error(), "inspect ") {
+				t.Fatalf("migration error = %v, want schema inspection query failure", err)
+			}
+		})
 	}
 }
 

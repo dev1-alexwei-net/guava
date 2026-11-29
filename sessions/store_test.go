@@ -850,3 +850,61 @@ func TestReplaceAccountChangesIdentityAndRemovesSessions(t *testing.T) {
 		t.Errorf("current account = %+v, %v; want replacement %q", current, err, updated.ID)
 	}
 }
+
+func TestStoreMappedReadsPropagateCancellation(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.Create(context.Background(), Record{
+		AgentID: "agent", RootDirectory: "/files", DatabaseFile: "/data/index.sqlite", Status: StatusPaused,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.List(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("List(canceled) error = %v, want context.Canceled", err)
+	}
+}
+
+func TestReplaceAccountRollsBackWhenMappedInsertFails(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	account, err := store.EnsureAccount(ctx, AccountSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.Create(ctx, Record{
+		AgentID: account.AgentID, RootDirectory: account.RootPath, DatabaseFile: account.DatabasePath, Status: StatusPaused,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveFileProgress(ctx, FileProgress{SessionID: session.ID, Path: "keep.md", Status: ProgressPending}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_account_insert BEFORE INSERT ON executor_accounts
+		BEGIN SELECT RAISE(ABORT, 'test insert failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReplaceAccount(ctx, account.ID, AccountSettings{Host: "127.0.0.2"}); err == nil {
+		t.Fatal("ReplaceAccount succeeded despite the rejecting trigger")
+	}
+	loadedAccount, err := store.EnsureAccount(ctx, AccountSettings{})
+	if err != nil || loadedAccount.ID != account.ID {
+		t.Fatalf("account after failed replacement = %+v, %v; want original %q", loadedAccount, err, account.ID)
+	}
+	if _, err := store.Get(ctx, session.ID); err != nil {
+		t.Errorf("session after failed replacement = %v, want preserved", err)
+	}
+	progress, err := store.ListFileProgress(ctx, session.ID)
+	if err != nil || len(progress) != 1 || progress[0].Path != "keep.md" {
+		t.Errorf("progress after failed replacement = %+v, %v; want preserved row", progress, err)
+	}
+}

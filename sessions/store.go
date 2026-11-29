@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite"
 )
 
@@ -96,9 +97,57 @@ type Record struct {
 	LastError     string
 }
 
+type recordRow struct {
+	ID            string         `db:"id"`
+	AccountID     sql.NullString `db:"account_id"`
+	AgentID       string         `db:"agent_id"`
+	RootDirectory string         `db:"root_directory"`
+	Subdirectory  string         `db:"subdirectory"`
+	DatabaseFile  string         `db:"database_file"`
+	Status        Status         `db:"status"`
+	CreatedAt     int64          `db:"created_at"`
+	UpdatedAt     int64          `db:"updated_at"`
+	StartedAt     sql.NullInt64  `db:"started_at"`
+	FinishedAt    sql.NullInt64  `db:"finished_at"`
+	LastError     string         `db:"last_error"`
+}
+
+func (row recordRow) record() Record {
+	record := Record{
+		ID: row.ID, AccountID: row.AccountID.String, AgentID: row.AgentID,
+		RootDirectory: row.RootDirectory, Subdirectory: row.Subdirectory,
+		DatabaseFile: row.DatabaseFile, Status: row.Status,
+		CreatedAt: time.Unix(0, row.CreatedAt).UTC(), UpdatedAt: time.Unix(0, row.UpdatedAt).UTC(),
+		LastError: row.LastError,
+	}
+	if !row.AccountID.Valid {
+		record.AccountID = ""
+	}
+	if row.StartedAt.Valid {
+		record.StartedAt = time.Unix(0, row.StartedAt.Int64).UTC()
+	}
+	if row.FinishedAt.Valid {
+		record.FinishedAt = time.Unix(0, row.FinishedAt.Int64).UTC()
+	}
+	return record
+}
+
+type fileProgressRow struct {
+	SessionID string         `db:"session_id"`
+	Path      string         `db:"file_path"`
+	Status    ProgressStatus `db:"status"`
+	Origin    Origin         `db:"origin"`
+	UpdatedAt int64          `db:"updated_at"`
+}
+
+func (row fileProgressRow) progress() FileProgress {
+	return FileProgress{SessionID: row.SessionID, Path: row.Path, Status: row.Status,
+		Origin: row.Origin, UpdatedAt: time.Unix(0, row.UpdatedAt).UTC()}
+}
+
 // Store is a SQLite-backed repository for task-session records.
 type Store struct {
-	db *sql.DB
+	db *sqlx.DB
 }
 
 // OpenStore opens or creates a session metadata database at path. It must be
@@ -107,19 +156,20 @@ func OpenStore(path string) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("session store path is required")
 	}
-	db, err := sql.Open("sqlite", path)
+	sqlDB, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open task session store: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		_ = db.Close()
+	sqlDB.SetMaxOpenConns(1)
+	if _, err := sqlDB.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("enable task session foreign keys: %w", err)
 	}
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
+	if err := sqlDB.Ping(); err != nil {
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("connect to task session store: %w", err)
 	}
+	db := sqlx.NewDb(sqlDB, "sqlite")
 	if _, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS task_sessions (
 			id TEXT PRIMARY KEY,
@@ -344,18 +394,19 @@ func (s *Store) Get(ctx context.Context, id string) (Record, error) {
 	if s == nil || s.db == nil {
 		return Record{}, errors.New("task session store is not open")
 	}
-	record, err := scanRecord(s.db.QueryRowContext(ctx, `
+	var row recordRow
+	err := s.db.GetContext(ctx, &row, `
 		SELECT id, account_id, agent_id, root_directory, subdirectory, database_file, status,
 			created_at, updated_at, started_at, finished_at, last_error
 		FROM task_sessions WHERE id = ?
-	`, id))
+	`, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, fmt.Errorf("%w: %q", ErrNotFound, id)
 	}
 	if err != nil {
 		return Record{}, fmt.Errorf("get task session: %w", err)
 	}
-	return record, nil
+	return row.record(), nil
 }
 
 // Delete removes one saved session record, its per-file progress, and all of
@@ -398,25 +449,17 @@ func (s *Store) List(ctx context.Context) ([]Record, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("task session store is not open")
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	var rows []recordRow
+	if err := s.db.SelectContext(ctx, &rows, `
 		SELECT id, account_id, agent_id, root_directory, subdirectory, database_file, status,
 			created_at, updated_at, started_at, finished_at, last_error
 		FROM task_sessions ORDER BY updated_at DESC, id ASC
-	`)
-	if err != nil {
+	`); err != nil {
 		return nil, fmt.Errorf("list task sessions: %w", err)
 	}
-	defer rows.Close()
-	records := make([]Record, 0)
-	for rows.Next() {
-		record, err := scanRecord(rows)
-		if err != nil {
-			return nil, fmt.Errorf("read task session: %w", err)
-		}
-		records = append(records, record)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate task sessions: %w", err)
+	records := make([]Record, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, row.record())
 	}
 	return records, nil
 }
@@ -504,25 +547,17 @@ func (s *Store) ListFileProgress(ctx context.Context, sessionID string) ([]FileP
 	if sessionID == "" {
 		return nil, errors.New("task session ID is required")
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	var rows []fileProgressRow
+	if err := s.db.SelectContext(ctx, &rows, `
 		SELECT session_id, file_path, status, origin, updated_at
 		FROM session_file_progress WHERE session_id = ?
 		ORDER BY file_path ASC
-	`, sessionID)
-	if err != nil {
+	`, sessionID); err != nil {
 		return nil, fmt.Errorf("list task session file progress: %w", err)
 	}
-	defer rows.Close()
-	progress := make([]FileProgress, 0)
-	for rows.Next() {
-		row, err := scanFileProgress(rows)
-		if err != nil {
-			return nil, fmt.Errorf("read task session file progress: %w", err)
-		}
-		progress = append(progress, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate task session file progress: %w", err)
+	progress := make([]FileProgress, 0, len(rows))
+	for _, row := range rows {
+		progress = append(progress, row.progress())
 	}
 	return progress, nil
 }
@@ -536,25 +571,15 @@ func (s *Store) CompletedPaths(ctx context.Context, sessionID string) ([]string,
 	if sessionID == "" {
 		return nil, errors.New("task session ID is required")
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	var paths []string
+	if err := s.db.SelectContext(ctx, &paths, `
 		SELECT file_path FROM session_file_progress
-		WHERE session_id = ? AND status = ?
-		ORDER BY file_path ASC
-	`, sessionID, string(ProgressCompleted))
-	if err != nil {
+		WHERE session_id = ? AND status = ? ORDER BY file_path ASC
+	`, sessionID, string(ProgressCompleted)); err != nil {
 		return nil, fmt.Errorf("list completed task session files: %w", err)
 	}
-	defer rows.Close()
-	paths := make([]string, 0)
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, fmt.Errorf("read completed task session file: %w", err)
-		}
-		paths = append(paths, value)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate completed task session files: %w", err)
+	if paths == nil {
+		paths = make([]string, 0)
 	}
 	return paths, nil
 }
@@ -569,25 +594,15 @@ func (s *Store) PendingPaths(ctx context.Context, sessionID string) ([]string, e
 	if sessionID == "" {
 		return nil, errors.New("task session ID is required")
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	var paths []string
+	if err := s.db.SelectContext(ctx, &paths, `
 		SELECT file_path FROM session_file_progress
-		WHERE session_id = ? AND status IN (?, ?)
-		ORDER BY file_path ASC
-	`, sessionID, string(ProgressPending), string(ProgressAborted))
-	if err != nil {
+		WHERE session_id = ? AND status IN (?, ?) ORDER BY file_path ASC
+	`, sessionID, string(ProgressPending), string(ProgressAborted)); err != nil {
 		return nil, fmt.Errorf("list pending task session files: %w", err)
 	}
-	defer rows.Close()
-	paths := make([]string, 0)
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, fmt.Errorf("read pending task session file: %w", err)
-		}
-		paths = append(paths, value)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate pending task session files: %w", err)
+	if paths == nil {
+		paths = make([]string, 0)
 	}
 	return paths, nil
 }
@@ -603,26 +618,17 @@ func (s *Store) PendingProgress(ctx context.Context, sessionID string) ([]FilePr
 	if sessionID == "" {
 		return nil, errors.New("task session ID is required")
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	var rows []fileProgressRow
+	if err := s.db.SelectContext(ctx, &rows, `
 		SELECT session_id, file_path, status, origin, updated_at
 		FROM session_file_progress
-		WHERE session_id = ? AND status IN (?, ?)
-		ORDER BY file_path ASC
-	`, sessionID, string(ProgressPending), string(ProgressAborted))
-	if err != nil {
+		WHERE session_id = ? AND status IN (?, ?) ORDER BY file_path ASC
+	`, sessionID, string(ProgressPending), string(ProgressAborted)); err != nil {
 		return nil, fmt.Errorf("list pending task session files: %w", err)
 	}
-	defer rows.Close()
-	progress := make([]FileProgress, 0)
-	for rows.Next() {
-		row, err := scanFileProgress(rows)
-		if err != nil {
-			return nil, fmt.Errorf("read pending task session file: %w", err)
-		}
-		progress = append(progress, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate pending task session files: %w", err)
+	progress := make([]FileProgress, 0, len(rows))
+	for _, row := range rows {
+		progress = append(progress, row.progress())
 	}
 	return progress, nil
 }
@@ -749,46 +755,4 @@ func nullableTime(value time.Time) any {
 		return nil
 	}
 	return value.UTC().UnixNano()
-}
-
-type rowScanner interface {
-	Scan(dest ...any) error
-}
-
-func scanFileProgress(row rowScanner) (FileProgress, error) {
-	var progress FileProgress
-	var status, origin string
-	var updatedAt int64
-	if err := row.Scan(&progress.SessionID, &progress.Path, &status, &origin, &updatedAt); err != nil {
-		return FileProgress{}, err
-	}
-	progress.Status = ProgressStatus(status)
-	progress.Origin = Origin(origin)
-	progress.UpdatedAt = time.Unix(0, updatedAt).UTC()
-	return progress, nil
-}
-
-func scanRecord(row rowScanner) (Record, error) {
-	var record Record
-	var accountID sql.NullString
-	var status string
-	var createdAt, updatedAt int64
-	var startedAt, finishedAt sql.NullInt64
-	if err := row.Scan(&record.ID, &accountID, &record.AgentID, &record.RootDirectory, &record.Subdirectory, &record.DatabaseFile,
-		&status, &createdAt, &updatedAt, &startedAt, &finishedAt, &record.LastError); err != nil {
-		return Record{}, err
-	}
-	record.Status = Status(status)
-	if accountID.Valid {
-		record.AccountID = accountID.String
-	}
-	record.CreatedAt = time.Unix(0, createdAt).UTC()
-	record.UpdatedAt = time.Unix(0, updatedAt).UTC()
-	if startedAt.Valid {
-		record.StartedAt = time.Unix(0, startedAt.Int64).UTC()
-	}
-	if finishedAt.Valid {
-		record.FinishedAt = time.Unix(0, finishedAt.Int64).UTC()
-	}
-	return record, nil
 }

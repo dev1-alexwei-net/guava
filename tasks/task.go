@@ -8,7 +8,6 @@ import (
 
 type FileTask struct {
 	Id string
-	//PromptFunc PromptFunc
 
 	file   indexedFile
 	reader *rootedFileReader
@@ -20,9 +19,9 @@ func (t FileTask) ID() string {
 	return t.Id
 }
 
-// Prompt returns the next prompt to send into the conversation for this
-// task. It reports an error if the task was created without a prompt
-// function, or if the prompt function fails to build a prompt.
+// Prompt reads the indexed task file and its nearest indexed ancestor
+// instructions.md, then composes the initial conversation input. It returns
+// an error if either file cannot be read or no indexed instructions file exists.
 func (t FileTask) Prompt() (string, error) {
 
 	fileReadStarted := time.Now()

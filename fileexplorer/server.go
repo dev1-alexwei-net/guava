@@ -137,18 +137,10 @@ func (a *application) buildRoutes() *gin.Engine {
 		path string
 		run  func(*gin.Context) (string, error)
 	}{
-		{path: "/mkdir", run: func(c *gin.Context) (string, error) {
-			return a.mutations.MakeDirectory(c.Request.FormValue("parent"), c.Request.FormValue("name"))
-		}},
-		{path: "/create-file", run: func(c *gin.Context) (string, error) {
-			return a.mutations.CreateFile(c.Request.FormValue("parent"), c.Request.FormValue("name"))
-		}},
-		{path: "/rename", run: func(c *gin.Context) (string, error) {
-			return a.mutations.Rename(c.Request.FormValue("old"), c.Request.FormValue("new"))
-		}},
-		{path: "/delete", run: func(c *gin.Context) (string, error) {
-			return a.mutations.Delete(c.Request.FormValue("path"))
-		}},
+		{path: "/mkdir", run: a.submitMakeDirectory},
+		{path: "/create-file", run: a.submitCreateFile},
+		{path: "/rename", run: a.submitRename},
+		{path: "/delete", run: a.submitDelete},
 	}
 	for _, method := range []string{http.MethodPost, http.MethodPut} {
 		for _, mutation := range mutations {
@@ -176,18 +168,50 @@ func routeParam(c *gin.Context, key string) string {
 	return strings.TrimPrefix(c.Param(key), "/")
 }
 
+// pageError is the error message a failed operation redirects back with;
+// the page handlers display it to the user.
+type pageError struct {
+	Error string `form:"error"`
+}
+
+// fileDownload is the file page query input: the attachment download flag.
+type fileDownload struct {
+	Download string `form:"download"`
+}
+
+// editorSaved is the editor page query input: the save-success flag the
+// editor redirects back with.
+type editorSaved struct {
+	Saved string `form:"saved"`
+}
+
 func (e *application) rootPage(c *gin.Context) {
 	w, r := c.Writer, c.Request
-	e.renderDirectory(w, r, "", "", r.URL.Query().Get("error"))
+	var page pageError
+	if err := c.ShouldBindQuery(&page); err != nil {
+		e.renderError(w, r, http.StatusBadRequest, "Invalid request")
+		return
+	}
+	e.renderDirectory(w, r, "", "", page.Error)
 }
 
 func (e *application) directoryPage(c *gin.Context) {
 	w, r := c.Writer, c.Request
-	e.renderDirectory(w, r, routeParam(c, "path"), "", r.URL.Query().Get("error"))
+	var page pageError
+	if err := c.ShouldBindQuery(&page); err != nil {
+		e.renderError(w, r, http.StatusBadRequest, "Invalid request")
+		return
+	}
+	e.renderDirectory(w, r, routeParam(c, "path"), "", page.Error)
 }
 
 func (e *application) filePage(c *gin.Context) {
 	w, r := c.Writer, c.Request
+	var page fileDownload
+	if err := c.ShouldBindQuery(&page); err != nil {
+		e.renderError(w, r, http.StatusBadRequest, "Invalid request")
+		return
+	}
 	target, err := e.filesystem.Resolve(routeParam(c, "path"))
 	if err != nil {
 		e.pathError(w, r, err)
@@ -203,7 +227,7 @@ func (e *application) filePage(c *gin.Context) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	if r.URL.Query().Get("download") == "1" {
+	if page.Download == "1" {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.Name()}))
 	}
@@ -383,6 +407,100 @@ func (e *application) formMutation(operation func(*gin.Context) (string, error))
 	}
 }
 
+// formEntry is the form payload for /mkdir and /create-file: the target
+// folder (empty means the root) and the new name; the mutation service
+// validates the name.
+type formEntry struct {
+	Parent string `form:"parent"`
+	Name   string `form:"name"`
+}
+
+// formRename is the form payload for /rename: the current and new names;
+// the mutation service validates the new name.
+type formRename struct {
+	Old string `form:"old"`
+	New string `form:"new"`
+}
+
+// formDelete is the form payload for /delete: the entry to remove.
+type formDelete struct {
+	Path string `form:"path"`
+}
+
+// formPaste is the form payload for /paste: the clipboard mode, source
+// file, and destination folder (empty means the root).
+type formPaste struct {
+	Mode        string `form:"clipboard_mode" binding:"required,oneof=cut copy"`
+	Source      string `form:"clipboard_path"`
+	Destination string `form:"destination"`
+}
+
+// formUpload is the form payload for /upload: the target folder (empty
+// means the root). The file arrives in the multipart form.
+type formUpload struct {
+	Parent string `form:"parent"`
+}
+
+// formEditor is the form payload for /edit saves: the new content, which
+// may be empty to clear the file.
+type formEditor struct {
+	Content string `form:"content"`
+}
+
+// formMove is the form payload for the move dialog: the source file, the
+// copy/cut mode (empty means cut, matching the form default), the
+// destination folder, and the return path.
+type formMove struct {
+	Source      string `form:"source"`
+	Mode        string `form:"mode" binding:"omitempty,oneof=cut copy"`
+	Destination string `form:"destination"`
+	Return      string `form:"return"`
+}
+
+// formMovePage is the query input for the move dialog page: the same mode
+// and destination/return fields as formMove.
+type formMovePage struct {
+	Mode        string `form:"mode" binding:"omitempty,oneof=cut copy"`
+	Destination string `form:"destination"`
+	Return      string `form:"return"`
+}
+
+// submitMakeDirectory binds the /mkdir payload and creates the directory.
+func (e *application) submitMakeDirectory(c *gin.Context) (string, error) {
+	var form formEntry
+	if err := c.ShouldBind(&form); err != nil {
+		return "", newInteractionError(http.StatusBadRequest, "Invalid directory name")
+	}
+	return e.mutations.MakeDirectory(form.Parent, form.Name)
+}
+
+// submitCreateFile binds the /create-file payload and creates the file.
+func (e *application) submitCreateFile(c *gin.Context) (string, error) {
+	var form formEntry
+	if err := c.ShouldBind(&form); err != nil {
+		return "", newInteractionError(http.StatusBadRequest, "Invalid file name")
+	}
+	return e.mutations.CreateFile(form.Parent, form.Name)
+}
+
+// submitRename binds the /rename payload and renames the entry.
+func (e *application) submitRename(c *gin.Context) (string, error) {
+	var form formRename
+	if err := c.ShouldBind(&form); err != nil {
+		return "", newInteractionError(http.StatusBadRequest, "Invalid name")
+	}
+	return e.mutations.Rename(form.Old, form.New)
+}
+
+// submitDelete binds the /delete payload and deletes the entry.
+func (e *application) submitDelete(c *gin.Context) (string, error) {
+	var form formDelete
+	if err := c.ShouldBind(&form); err != nil {
+		return "", newInteractionError(http.StatusBadRequest, "Invalid form")
+	}
+	return e.mutations.Delete(form.Path)
+}
+
 func (e *application) finishMutation(w http.ResponseWriter, r *http.Request, current string, err error) {
 	if err == nil {
 		e.redirectToDirectory(w, r, current)
@@ -403,7 +521,12 @@ func (e *application) upload(c *gin.Context) {
 		e.redirectMutationError(w, r, http.StatusBadRequest, "Invalid upload")
 		return
 	}
-	_, parent, err := e.filesystem.ResolveParent(c.Request.FormValue("parent"))
+	var form formUpload
+	if err := c.ShouldBind(&form); err != nil {
+		e.redirectMutationError(w, r, http.StatusBadRequest, "Invalid upload")
+		return
+	}
+	_, parent, err := e.filesystem.ResolveParent(form.Parent)
 	if err != nil {
 		e.redirectMutationPathError(w, r, err)
 		return
@@ -492,7 +615,14 @@ func (e *application) pasteFile(c *gin.Context) {
 		e.redirectMutationError(w, r, http.StatusBadRequest, "Invalid form")
 		return
 	}
-	mode, source, destination := c.Request.FormValue("clipboard_mode"), c.Request.FormValue("clipboard_path"), c.Request.FormValue("destination")
+	var form formPaste
+	if err := c.ShouldBind(&form); err != nil {
+		// Parsing succeeded, so a binding failure means the mode is not
+		// copy or cut.
+		e.redirectMutationError(w, r, http.StatusBadRequest, "Choose a file to copy or cut first")
+		return
+	}
+	mode, source, destination := form.Mode, form.Source, form.Destination
 	current, err := e.mutations.Paste(mode, source, destination)
 	if err != nil {
 		var interaction *interactionError
@@ -635,6 +765,11 @@ func (e *application) openEditableFile(w http.ResponseWriter, r *http.Request, r
 
 func (e *application) editorPage(c *gin.Context) {
 	w, r := c.Writer, c.Request
+	var page editorSaved
+	if err := c.ShouldBindQuery(&page); err != nil {
+		e.renderError(w, r, http.StatusBadRequest, "Invalid request")
+		return
+	}
 	rel, file, _, ok := e.openEditableFile(w, r, routeParam(c, "path"), "Unable to read file")
 	if !ok {
 		return
@@ -653,7 +788,7 @@ func (e *application) editorPage(c *gin.Context) {
 		e.renderError(w, r, http.StatusUnsupportedMediaType, "This file is not supported by the text editor")
 		return
 	}
-	e.writePage(w, r, http.StatusOK, e.renderer.Editor(rel, string(content), r.URL.Query().Get("saved") == "1"))
+	e.writePage(w, r, http.StatusOK, e.renderer.Editor(rel, string(content), page.Saved == "1"))
 }
 
 func (e *application) saveFile(c *gin.Context) {
@@ -670,7 +805,12 @@ func (e *application) saveFile(c *gin.Context) {
 		e.renderError(w, r, status, message)
 		return
 	}
-	content := c.Request.FormValue("content")
+	var form formEditor
+	if err := c.ShouldBind(&form); err != nil {
+		e.renderError(w, r, http.StatusBadRequest, "Invalid editor submission")
+		return
+	}
+	content := form.Content
 	if err := e.mutations.SaveText(rel, content, info.Mode().Perm()); err != nil {
 		status, message := interactionDetails(err, "Unable to save file")
 		e.renderError(w, r, status, message)
@@ -784,10 +924,16 @@ func (e *application) movePage(c *gin.Context) {
 	if !ok {
 		return
 	}
-	mode, valid := requestedMoveMode(r.URL.Query().Get("mode"))
-	if !valid {
+	var form formMovePage
+	if err := c.ShouldBindQuery(&form); err != nil {
+		// A query parse error is malformed input; a validation error means
+		// the mode is not copy or cut.
 		e.renderError(w, r, http.StatusBadRequest, "Choose copy or cut")
 		return
+	}
+	mode := form.Mode
+	if mode == "" {
+		mode = "cut"
 	}
 	parent := filepath.ToSlash(filepath.Dir(rel))
 	if parent == "." {
@@ -798,8 +944,8 @@ func (e *application) movePage(c *gin.Context) {
 		destination = "."
 	}
 	status := http.StatusOK
-	if requested := r.URL.Query().Get("destination"); requested != "" {
-		if _, resolved, err := e.filesystem.ResolveParent(requested); err == nil {
+	if form.Destination != "" {
+		if _, resolved, err := e.filesystem.ResolveParent(form.Destination); err == nil {
 			destination = resolved
 			if destination == "" {
 				destination = "."
@@ -809,8 +955,8 @@ func (e *application) movePage(c *gin.Context) {
 			status = pathInteraction(err).status
 		}
 	}
-	if requested := r.URL.Query().Get("return"); requested != "" {
-		if _, resolved, err := e.filesystem.ResolveParent(requested); err == nil {
+	if form.Return != "" {
+		if _, resolved, err := e.filesystem.ResolveParent(form.Return); err == nil {
 			returnPath = resolved
 		}
 	}
@@ -830,17 +976,24 @@ func (e *application) submitMove(c *gin.Context) {
 		}
 		return
 	}
-	rel, ok := e.moveSource(w, r, c.Request.FormValue("source"))
+	var form formMove
+	bindErr := c.ShouldBind(&form)
+	rel, ok := e.moveSource(w, r, form.Source)
 	if !ok {
 		return
 	}
-	mode, valid := requestedMoveMode(c.Request.FormValue("mode"))
-	if !valid {
-		e.renderMoveForm(w, r, rel, "cut", c.Request.FormValue("destination"), c.Request.FormValue("return"), "Choose copy or cut.", http.StatusBadRequest)
+	if bindErr != nil {
+		// Parsing succeeded, so a binding failure means the mode is not
+		// copy or cut; re-render the dialog with the default selection.
+		e.renderMoveForm(w, r, rel, "cut", form.Destination, form.Return, "Choose copy or cut.", http.StatusBadRequest)
 		return
 	}
-	destination := c.Request.FormValue("destination")
-	returnPath := c.Request.FormValue("return")
+	mode := form.Mode
+	if mode == "" {
+		mode = "cut"
+	}
+	destination := form.Destination
+	returnPath := form.Return
 	if _, resolved, err := e.filesystem.ResolveParent(returnPath); err == nil {
 		returnPath = resolved
 	} else {

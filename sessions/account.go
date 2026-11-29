@@ -150,9 +150,6 @@ func (s *Store) ReplaceAccount(ctx context.Context, accountID string, settings A
 		return AccountSettings{}, fmt.Errorf("begin executor account replacement: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_file_progress WHERE session_id IN (SELECT id FROM task_sessions WHERE account_id = ?)`, accountID); err != nil {
-		return AccountSettings{}, fmt.Errorf("delete previous executor account session progress: %w", err)
-	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM executor_accounts WHERE id = ? AND singleton = 1`, accountID)
 	if err != nil {
 		return AccountSettings{}, fmt.Errorf("delete previous executor account: %w", err)
@@ -190,8 +187,8 @@ func (s *Store) associateLegacySessions(ctx context.Context, accountID string) e
 	return nil
 }
 
-// DeleteAccount removes an account and all of its saved sessions and file
-// progress. The task_sessions foreign key cascades the session deletion.
+// DeleteAccount removes an account and its saved sessions. Foreign keys cascade
+// from the account to sessions and from sessions to file progress.
 func (s *Store) DeleteAccount(ctx context.Context, accountID string) error {
 	if s == nil || s.db == nil {
 		return errors.New("task session store is not open")
@@ -199,15 +196,7 @@ func (s *Store) DeleteAccount(ctx context.Context, accountID string) error {
 	if accountID == "" {
 		return errors.New("executor account ID is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin executor account deletion: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_file_progress WHERE session_id IN (SELECT id FROM task_sessions WHERE account_id = ?)`, accountID); err != nil {
-		return fmt.Errorf("delete executor account session progress: %w", err)
-	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM executor_accounts WHERE id = ?`, accountID)
+	result, err := s.db.ExecContext(ctx, `DELETE FROM executor_accounts WHERE id = ?`, accountID)
 	if err != nil {
 		return fmt.Errorf("delete executor account: %w", err)
 	}
@@ -217,9 +206,6 @@ func (s *Store) DeleteAccount(ctx context.Context, accountID string) error {
 	}
 	if deleted == 0 {
 		return fmt.Errorf("%w: %q", ErrAccountNotFound, accountID)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit executor account deletion: %w", err)
 	}
 	return nil
 }

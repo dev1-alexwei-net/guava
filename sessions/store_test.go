@@ -644,6 +644,9 @@ func TestStoreOpenStoreMigratesOriginColumn(t *testing.T) {
 			finished_at INTEGER,
 			last_error TEXT NOT NULL DEFAULT ''
 		);
+		INSERT INTO task_sessions
+			(id, agent_id, root_directory, subdirectory, database_file, status, created_at, updated_at)
+		VALUES ('legacy', 'agent', '/files', '', '/index.sqlite', 'paused', 1, 1);
 		CREATE TABLE IF NOT EXISTS session_file_progress (
 			session_id TEXT NOT NULL,
 			file_path TEXT NOT NULL,
@@ -881,6 +884,99 @@ func TestMigrationsPropagateSchemaQueryErrors(t *testing.T) {
 	}
 }
 
+func TestDeleteSessionCascadesOnlyItsProgressAcrossConnections(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	first, err := store.Create(ctx, Record{AgentID: "agent", RootDirectory: "/files", DatabaseFile: "/index.sqlite", Status: StatusPaused})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Create(ctx, Record{AgentID: "agent", RootDirectory: "/files", DatabaseFile: "/index.sqlite", Status: StatusPaused})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []Record{first, second} {
+		if _, err := store.SaveFileProgress(ctx, FileProgress{SessionID: session.ID, Path: "task.md", Status: ProgressPending}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// With no idle connections, each operation opens a fresh SQLite connection.
+	store.db.SetMaxIdleConns(0)
+	var enabled int
+	if err := store.db.QueryRow(`PRAGMA foreign_keys`).Scan(&enabled); err != nil || enabled != 1 {
+		t.Fatalf("foreign_keys on a newly opened connection = %d, error %v; want 1", enabled, err)
+	}
+	if err := store.Delete(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := store.ListFileProgress(ctx, second.ID)
+	if err != nil || len(progress) != 1 || progress[0].Path != "task.md" {
+		t.Errorf("unrelated session progress after delete = %+v, %v; want preserved", progress, err)
+	}
+	var remaining int
+	if err := store.db.QueryRow(`SELECT count(*) FROM session_file_progress WHERE session_id = ?`, first.ID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Errorf("deleted session progress count = %d, error %v; want 0", remaining, err)
+	}
+	if err := checkForeignKeys(store.db); err != nil {
+		t.Errorf("foreign_key_check: %v", err)
+	}
+	if err := store.Delete(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Delete(missing) = %v, want ErrNotFound", err)
+	}
+}
+
+func TestOpenStorePreservesOrphanProgressWhenMigrationCannotAddForeignKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orphaned-progress.sqlite")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+		CREATE TABLE task_sessions (
+			id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, root_directory TEXT NOT NULL,
+			subdirectory TEXT NOT NULL, database_file TEXT NOT NULL, status TEXT NOT NULL,
+			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, started_at INTEGER,
+			finished_at INTEGER, last_error TEXT NOT NULL DEFAULT ''
+		);
+		CREATE TABLE session_file_progress (
+			session_id TEXT NOT NULL, file_path TEXT NOT NULL, status TEXT NOT NULL,
+			updated_at INTEGER NOT NULL, PRIMARY KEY (session_id, file_path)
+		);
+		INSERT INTO session_file_progress VALUES ('missing-session', 'preserve.md', 'pending', 1);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store, err := OpenStore(path); err == nil {
+		store.Close()
+		t.Fatal("OpenStore succeeded with orphaned progress, want migration error")
+	} else if !strings.Contains(err.Error(), "orphaned progress") {
+		t.Fatalf("OpenStore error = %v, want orphaned progress diagnostic", err)
+	}
+
+	check, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer check.Close()
+	var pathValue string
+	if err := check.QueryRow(`SELECT file_path FROM session_file_progress WHERE session_id = 'missing-session'`).Scan(&pathValue); err != nil || pathValue != "preserve.md" {
+		t.Errorf("orphan row after failed migration = %q, error %v; want preserved", pathValue, err)
+	}
+	var hasCascade int
+	if err := check.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_list('session_file_progress') WHERE "table" = 'task_sessions' AND "from" = 'session_id' AND "on_delete" = 'CASCADE')`).Scan(&hasCascade); err != nil || hasCascade != 0 {
+		t.Errorf("foreign key after failed migration = %d, error %v; want unchanged schema", hasCascade, err)
+	}
+}
+
 func TestDeleteAccountRemovesOwnedSessionAndProgress(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
 	if err != nil {
@@ -906,6 +1002,17 @@ func TestDeleteAccountRemovesOwnedSessionAndProgress(t *testing.T) {
 	if _, err := store.SaveFileProgress(context.Background(), FileProgress{SessionID: record.ID, Path: "task.md", Status: ProgressCompleted}); err != nil {
 		t.Fatal(err)
 	}
+	const unownedID = "unowned-session"
+	if _, err := store.db.Exec(`
+		INSERT INTO task_sessions
+			(id, agent_id, root_directory, subdirectory, database_file, status, created_at, updated_at)
+		VALUES (?, 'agent', '/files', '', '/data/index.sqlite', 'paused', 1, 1)
+	`, unownedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveFileProgress(context.Background(), FileProgress{SessionID: unownedID, Path: "unowned.md", Status: ProgressPending}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DeleteAccount(context.Background(), account.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -914,9 +1021,16 @@ func TestDeleteAccountRemovesOwnedSessionAndProgress(t *testing.T) {
 			t.Errorf("Get session %q after account deletion = %v, want ErrNotFound", id, err)
 		}
 	}
+	if _, err := store.Get(context.Background(), unownedID); err != nil {
+		t.Errorf("unowned session after account deletion = %v, want preserved", err)
+	}
 	var progress int
-	if err := store.db.QueryRow(`SELECT count(*) FROM session_file_progress`).Scan(&progress); err != nil || progress != 0 {
-		t.Errorf("session progress after account deletion = %d, error %v; want none", progress, err)
+	if err := store.db.QueryRow(`SELECT count(*) FROM session_file_progress`).Scan(&progress); err != nil || progress != 1 {
+		t.Errorf("session progress after account deletion = %d, error %v; want the unowned row preserved", progress, err)
+	}
+	var filePath string
+	if err := store.db.QueryRow(`SELECT file_path FROM session_file_progress WHERE session_id = ?`, unownedID).Scan(&filePath); err != nil || filePath != "unowned.md" {
+		t.Errorf("unowned session progress = %q, error %v; want unowned.md", filePath, err)
 	}
 }
 

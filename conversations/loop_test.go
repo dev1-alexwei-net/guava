@@ -267,14 +267,11 @@ func TestRunFileConversationIsolatesSessionsPerFile(t *testing.T) {
 func TestRunFileConversationSpendsTokenForEveryRequest(t *testing.T) {
 	var executor *Service
 	requests := 0
+	waiter := &countingTokenWaiter{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
-		executor.conversationTokens.(*tokenBucket).mu.Lock()
-		tokens := executor.conversationTokens.(*tokenBucket).tokens
-		executor.conversationTokens.(*tokenBucket).mu.Unlock()
-		wantTokens := float64(10 - requests)
-		if tokens != wantTokens {
-			t.Errorf("tokens after request %d = %v, want %v", requests, tokens, wantTokens)
+		if calls := waiter.calls.Load(); calls != int32(requests) {
+			t.Errorf("token waiter calls before request %d = %d, want %d", requests, calls, requests)
 		}
 		output := "keep going"
 		if requests == 2 {
@@ -290,18 +287,20 @@ func TestRunFileConversationSpendsTokenForEveryRequest(t *testing.T) {
 	defer server.Close()
 
 	config := testConversationConfig(server)
-	fixedNow := time.Now()
 	var err error
 	executor, err = New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor.conversationTokens = newTokenBucket(10, time.Hour, func() time.Time { return fixedNow })
+	executor.conversationTokens = waiter
 	if err := executor.RunPrompt(context.Background(), "", "initial input"); err != nil {
 		t.Fatalf("runFileConversation() error = %v", err)
 	}
 	if requests != 2 {
 		t.Fatalf("requests = %d, want 2", requests)
+	}
+	if calls := waiter.calls.Load(); calls != int32(requests) {
+		t.Fatalf("token waiter calls = %d, want one per request (%d)", calls, requests)
 	}
 }
 
@@ -363,12 +362,12 @@ func TestRunFileConversationRetriesOpenResponsesHTTPStatusesWithBackoffAndTokens
 			config := testConversationConfig(server)
 			var logOutput bytes.Buffer
 			config.Logger = slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelInfo}))
-			fixedNow := time.Now()
+			waiter := &countingTokenWaiter{}
 			executor, err := New(config)
 			if err != nil {
 				t.Fatal(err)
 			}
-			executor.conversationTokens = newTokenBucket(10, time.Hour, func() time.Time { return fixedNow })
+			executor.conversationTokens = waiter
 			var delays []time.Duration
 			executor.retryWait = func(_ context.Context, delay time.Duration) error {
 				delays = append(delays, delay)
@@ -404,11 +403,8 @@ func TestRunFileConversationRetriesOpenResponsesHTTPStatusesWithBackoffAndTokens
 					t.Errorf("retry delay %d = %v, want %v", i+1, delays[i], wantDelays[i])
 				}
 			}
-			executor.conversationTokens.(*tokenBucket).mu.Lock()
-			remainingTokens := executor.conversationTokens.(*tokenBucket).tokens
-			executor.conversationTokens.(*tokenBucket).mu.Unlock()
-			if remainingTokens != 6 {
-				t.Errorf("remaining tokens = %v, want 6 after four requests", remainingTokens)
+			if calls := waiter.calls.Load(); calls != 4 {
+				t.Errorf("token waiter calls = %d, want 4 including retries", calls)
 			}
 
 			logs := logOutput.String()

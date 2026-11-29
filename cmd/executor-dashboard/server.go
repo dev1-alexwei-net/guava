@@ -18,6 +18,7 @@ import (
 	"github.com/dev1-alexwei-net/guava/executor"
 	"github.com/dev1-alexwei-net/guava/internal/version"
 	"github.com/dev1-alexwei-net/guava/internal/web"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"github.com/dev1-alexwei-net/guava/sessions"
 	"github.com/dev1-alexwei-net/guava/tasks"
 	"github.com/gin-gonic/gin"
@@ -73,6 +74,29 @@ type settingsPageData struct {
 	SuggestedInstructions string
 	Theme                 string
 	Error                 string
+}
+
+type accountSettingsForm struct {
+	Host string `form:"host" binding:"required"`
+	Port string `form:"port"`
+	launchsettings.Settings
+	Instructions              string `form:"instructions"`
+	AppendNearestInstructions string `form:"append_nearest_instructions"`
+	ResetInstructions         string `form:"reset_instructions"`
+}
+
+type startForm struct {
+	SessionID    string `form:"session_id"`
+	Subdirectory string `form:"subdirectory"`
+}
+
+type resumeForm struct {
+	SessionID string `form:"session_id" binding:"required"`
+}
+
+type deleteSessionForm struct {
+	SessionID string `form:"session_id" binding:"required"`
+	Confirm   string `form:"confirm" binding:"required,eq=yes"`
 }
 
 // pendingFileRow is one row of the dashboard's pending-files view: the
@@ -192,14 +216,9 @@ func (d *dashboard) Close() {
 
 func (d *dashboard) showSettings(c *gin.Context) {
 	w, r := c.Writer, c.Request
-	var query settingsPageQuery
-	if err := c.ShouldBindQuery(&query); err != nil {
-		http.Error(w, "settings unavailable", http.StatusBadRequest)
-		return
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	data := settingsPageData{Account: d.account, Theme: parseTheme(query.Theme), Error: query.Error}
+	data := settingsPageData{Account: d.account, Theme: parseTheme(c.Request.URL.Query().Get("theme")), Error: c.Request.URL.Query().Get("error")}
 	suggested, err := tasks.LookupConstant(r.Context(), d.account.DatabasePath, conversations.InstructionsKey)
 	if err != nil {
 		data.Error = "Suggested instructions are unavailable: " + err.Error()
@@ -213,12 +232,8 @@ func (d *dashboard) showSettings(c *gin.Context) {
 
 func (d *dashboard) saveSettings(c *gin.Context) {
 	w, r := c.Writer, c.Request
-	var form saveSettingsForm
-	if err := c.ShouldBind(&form); err != nil {
-		redirectSettings(w, r, fmt.Errorf("invalid settings form"))
-		return
-	}
-	settings, err := accountSettingsFromForm(r)
+	form, err := accountSettingsFromForm(c)
+	settings := form.accountSettings()
 	if err == nil && form.ResetInstructions == "1" {
 		settings.Instructions, err = tasks.LookupConstant(r.Context(), d.account.DatabasePath, conversations.InstructionsKey)
 	}
@@ -259,61 +274,44 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 	respondRedirect(w, r, url.Values{"notice": {"settings_saved"}})
 }
 
-// accountSettingsForm is the /settings account form payload. Values stay
-// raw here; trimming and validation happen in accountSettingsFromForm so
-// the endpoint keeps its established error messages.
-type accountSettingsForm struct {
-	Host                      string `form:"host"`
-	Port                      string `form:"port"`
-	DatabasePath              string `form:"database_path"`
-	RootPath                  string `form:"root_path"`
-	FileExplorerURL           string `form:"fileexplorer_url"`
-	GatewayURL                string `form:"gateway_url"`
-	AgentID                   string `form:"agent_id"`
-	Subdirectory              string `form:"subdirectory"`
-	Instructions              string `form:"instructions"`
-	AppendNearestInstructions string `form:"append_nearest_instructions"`
+func (form accountSettingsForm) accountSettings() sessions.AccountSettings {
+	form.Host = strings.TrimSpace(form.Host)
+	form.Port = strings.TrimSpace(form.Port)
+	form.Settings.DatabasePath = strings.TrimSpace(form.Settings.DatabasePath)
+	form.Settings.RootPath = strings.TrimSpace(form.Settings.RootPath)
+	form.Settings.FileExplorerURL = strings.TrimSpace(form.Settings.FileExplorerURL)
+	form.Settings.GatewayURL = strings.TrimSpace(form.Settings.GatewayURL)
+	form.Settings.AgentID = strings.TrimSpace(form.Settings.AgentID)
+	form.Settings.Subdirectory = strings.TrimSpace(form.Settings.Subdirectory)
+	return sessions.AccountSettings{
+		Host: form.Host, Port: form.Port, Settings: form.Settings, Instructions: form.Instructions,
+		AppendNearestInstructions: form.AppendNearestInstructions == "on",
+	}
 }
 
-// saveSettingsForm is the /settings save action input: the optional flag
-// to restore the suggested instructions before saving.
-type saveSettingsForm struct {
-	ResetInstructions string `form:"reset_instructions"`
-}
-
-// settingsPageQuery is the /settings page query input: the page theme and
-// the error message a failed save redirected back with.
-type settingsPageQuery struct {
-	Theme string `form:"theme"`
-	Error string `form:"error"`
-}
-
-func accountSettingsFromForm(r *http.Request) (sessions.AccountSettings, error) {
+func accountSettingsFromForm(c *gin.Context) (accountSettingsForm, error) {
 	var form accountSettingsForm
-	if err := binding.Form.Bind(r, &form); err != nil {
-		return sessions.AccountSettings{}, fmt.Errorf("invalid settings form")
+	if err := c.ShouldBindWith(&form, binding.FormPost); err != nil {
+		if strings.Contains(err.Error(), "Field validation") {
+			return form, fmt.Errorf("host, database path, root path, and agent ID are required")
+		}
+		return form, fmt.Errorf("invalid form")
 	}
-	settings := sessions.AccountSettings{
-		Host: strings.TrimSpace(form.Host), Port: strings.TrimSpace(form.Port),
-		DatabasePath: strings.TrimSpace(form.DatabasePath), RootPath: strings.TrimSpace(form.RootPath),
-		FileExplorerURL: strings.TrimSpace(form.FileExplorerURL), GatewayURL: strings.TrimSpace(form.GatewayURL),
-		AgentID: strings.TrimSpace(form.AgentID), Subdirectory: strings.TrimSpace(form.Subdirectory),
-		Instructions: form.Instructions, AppendNearestInstructions: form.AppendNearestInstructions == "on",
-	}
+	settings := form.accountSettings()
 	if settings.Host == "" || settings.DatabasePath == "" || settings.RootPath == "" || settings.AgentID == "" {
-		return settings, fmt.Errorf("host, database path, root path, and agent ID are required")
+		return form, fmt.Errorf("host, database path, root path, and agent ID are required")
 	}
 	port, err := strconv.Atoi(settings.Port)
 	if err != nil || port < 1 || port > 65535 {
-		return settings, fmt.Errorf("port must be a number from 1 to 65535")
+		return form, fmt.Errorf("port must be a number from 1 to 65535")
 	}
 	for label, raw := range map[string]string{"fileexplorer URL": settings.FileExplorerURL, "Gateway URL": settings.GatewayURL} {
 		parsed, err := url.ParseRequestURI(raw)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-			return settings, fmt.Errorf("%s must be an HTTP or HTTPS URL with a host", label)
+			return form, fmt.Errorf("%s must be an HTTP or HTTPS URL with a host", label)
 		}
 	}
-	return settings, nil
+	return form, nil
 }
 
 func accountSettingsEqual(a, b sessions.AccountSettings) bool {
@@ -352,12 +350,7 @@ func (d *dashboard) show(c *gin.Context) {
 	data.PendingFiles = d.pendingFiles(r.Context(), snapshot.SessionID)
 	// Deletion is two-step: a GET arms the target session's "Confirm
 	// permanent deletion" action, and a second click performs the POST.
-	var armed armedDeleteQuery
-	if err := c.ShouldBindQuery(&armed); err != nil {
-		http.Error(w, "dashboard unavailable", http.StatusBadRequest)
-		return
-	}
-	data.ArmedDeleteID = strings.TrimSpace(armed.Arming)
+	data.ArmedDeleteID = strings.TrimSpace(c.Request.URL.Query().Get("arming"))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -510,49 +503,15 @@ func (d *dashboard) stylesheet(c *gin.Context) {
 	_, _ = w.Write(css)
 }
 
-// startForm is the /start form payload: the optional saved session ID to
-// resume instead of starting a fresh run.
-type startForm struct {
-	SessionID string `form:"session_id"`
-}
-
-// selectedSubdirectoryForm is the subdirectory selection from the start
-// form; an empty selection means the whole root.
-type selectedSubdirectoryForm struct {
-	Subdirectory string `form:"subdirectory"`
-}
-
-// resumeForm is the /resume form payload: the saved session ID to resume.
-type resumeForm struct {
-	SessionID string `form:"session_id"`
-}
-
-// deleteSessionForm is the /delete-session form payload: the permanent
-// deletion confirmation and the target session ID.
-type deleteSessionForm struct {
-	Confirm   string `form:"confirm"`
-	SessionID string `form:"session_id"`
-}
-
-// armedDeleteQuery is the dashboard query input that arms a saved
-// session's permanent delete action; the second POST performs it.
-type armedDeleteQuery struct {
-	Arming string `form:"arming"`
-}
-
 func (d *dashboard) start(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	var form startForm
-	if err := c.ShouldBind(&form); err != nil {
-		redirectDashboard(w, r, fmt.Errorf("invalid start form"))
-		return
-	}
-	var err error
-	if sessionID := strings.TrimSpace(form.SessionID); sessionID != "" {
-		err = d.controller.Resume(sessionID)
-	} else {
+	err := c.ShouldBindWith(&form, binding.FormPost)
+	if err == nil && strings.TrimSpace(form.SessionID) != "" {
+		err = d.controller.Resume(strings.TrimSpace(form.SessionID))
+	} else if err == nil {
 		var subdirectory string
-		subdirectory, err = d.selectedSubdirectory(c)
+		subdirectory, err = d.selectedSubdirectory(strings.TrimSpace(form.Subdirectory), c)
 		if err == nil {
 			err = d.controller.Start(subdirectory)
 		}
@@ -567,12 +526,7 @@ func (d *dashboard) start(c *gin.Context) {
 // subdirectories, so an unknown or stale choice — including one from an old
 // page — is rejected with a user-friendly error instead of starting a run
 // that would process nothing.
-func (d *dashboard) selectedSubdirectory(c *gin.Context) (string, error) {
-	var form selectedSubdirectoryForm
-	if err := c.ShouldBind(&form); err != nil {
-		return "", fmt.Errorf("invalid subdirectory form")
-	}
-	selection := strings.TrimSpace(form.Subdirectory)
+func (d *dashboard) selectedSubdirectory(selection string, c *gin.Context) (string, error) {
 	if selection == "" {
 		return "", nil
 	}
@@ -591,26 +545,28 @@ func (d *dashboard) selectedSubdirectory(c *gin.Context) (string, error) {
 func (d *dashboard) resume(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	var form resumeForm
-	if err := c.ShouldBind(&form); err != nil {
-		redirectDashboard(w, r, fmt.Errorf("invalid resume form"))
-		return
+	err := c.ShouldBindWith(&form, binding.FormPost)
+	if err != nil {
+		err = fmt.Errorf("saved session ID is required")
+	} else {
+		err = d.controller.Resume(strings.TrimSpace(form.SessionID))
 	}
-	err := d.controller.Resume(form.SessionID)
 	redirectDashboard(w, r, err)
 }
 
 func (d *dashboard) deleteSession(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	var form deleteSessionForm
-	if err := c.ShouldBind(&form); err != nil {
-		redirectDashboard(w, r, fmt.Errorf("invalid delete form"))
+	err := c.ShouldBindWith(&form, binding.FormPost)
+	if strings.TrimSpace(form.SessionID) == "" {
+		redirectDashboard(w, r, fmt.Errorf("saved session ID is required"))
 		return
 	}
-	if form.Confirm != "yes" {
+	if err != nil || form.Confirm != "yes" {
 		redirectDashboard(w, r, fmt.Errorf("confirm permanent deletion of the saved session history"))
 		return
 	}
-	if err := d.controller.DeleteSession(form.SessionID); err != nil {
+	if err := d.controller.DeleteSession(strings.TrimSpace(form.SessionID)); err != nil {
 		redirectDashboard(w, r, err)
 		return
 	}

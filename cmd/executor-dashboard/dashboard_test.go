@@ -22,6 +22,7 @@ import (
 	"github.com/dev1-alexwei-net/guava/executor"
 	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"github.com/dev1-alexwei-net/guava/sessions"
+	"github.com/gin-gonic/gin"
 )
 
 // rawCLIArgs models the raw dump of a server command line, including an
@@ -1381,7 +1382,10 @@ func TestAccountSettingsFromFormReadsInstructionsPreferences(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	settings, err := accountSettingsFromForm(request)
+	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = request
+	settingsForm, err := accountSettingsFromForm(context)
+	settings := settingsForm.accountSettings()
 	if err != nil {
 		t.Fatalf("accountSettingsFromForm() error = %v", err)
 	}
@@ -1391,7 +1395,10 @@ func TestAccountSettingsFromFormReadsInstructionsPreferences(t *testing.T) {
 	form.Del("append_nearest_instructions")
 	request = httptest.NewRequest(http.MethodPost, "/settings", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	settings, err = accountSettingsFromForm(request)
+	context, _ = gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = request
+	settingsForm, err = accountSettingsFromForm(context)
+	settings = settingsForm.accountSettings()
 	if err != nil {
 		t.Fatalf("accountSettingsFromForm() without checkbox error = %v", err)
 	}

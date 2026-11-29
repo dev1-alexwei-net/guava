@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite"
 )
 
@@ -20,8 +21,15 @@ type indexedFile struct {
 	mtime int64
 }
 
+type indexedFileRow struct {
+	Path  string `db:"path"`
+	Name  string `db:"name"`
+	Size  int64  `db:"size"`
+	Mtime int64  `db:"mtime"`
+}
+
 type fileIndex struct {
-	db *sql.DB
+	db *sqlx.DB
 }
 
 // create file index
@@ -31,17 +39,17 @@ func openFileIndex(ctx context.Context, databasePath string) (*fileIndex, error)
 		return nil, fmt.Errorf("resolve fileexplorer database path: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dsn)
+	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open fileexplorer database: %w", err)
 	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
+	sqlDB.SetMaxOpenConns(1)
+	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("open fileexplorer database: %w", err)
 	}
 
-	return &fileIndex{db: db}, nil
+	return &fileIndex{db: sqlx.NewDb(sqlDB, "sqlite")}, nil
 }
 
 func readOnlySQLiteDSN(databasePath string) (string, error) {
@@ -79,23 +87,14 @@ func (i *fileIndex) regularFiles(ctx context.Context) ([]indexedFile, error) {
 	if i == nil || i.db == nil {
 		return nil, fmt.Errorf("fileexplorer index is not open")
 	}
-	rows, err := i.db.QueryContext(ctx,
-		"SELECT path, name, size, mtime FROM files WHERE is_dir = 0 ORDER BY path COLLATE BINARY")
-	if err != nil {
+	var rows []indexedFileRow
+	if err := i.db.SelectContext(ctx, &rows,
+		"SELECT path, name, size, mtime FROM files WHERE is_dir = 0 ORDER BY path COLLATE BINARY"); err != nil {
 		return nil, fmt.Errorf("query fileexplorer index: %w", err)
 	}
-	defer rows.Close()
-
-	files := make([]indexedFile, 0)
-	for rows.Next() {
-		var file indexedFile
-		if err := rows.Scan(&file.path, &file.name, &file.size, &file.mtime); err != nil {
-			return nil, fmt.Errorf("read fileexplorer index row: %w", err)
-		}
-		files = append(files, file)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate fileexplorer index: %w", err)
+	files := make([]indexedFile, 0, len(rows))
+	for _, row := range rows {
+		files = append(files, indexedFile{path: row.Path, name: row.Name, size: row.Size, mtime: row.Mtime})
 	}
 	return files, nil
 }
@@ -106,23 +105,13 @@ func (i *fileIndex) directoryPaths(ctx context.Context) ([]string, error) {
 	if i == nil || i.db == nil {
 		return nil, fmt.Errorf("fileexplorer index is not open")
 	}
-	rows, err := i.db.QueryContext(ctx,
-		"SELECT path FROM files WHERE is_dir = 1 ORDER BY path COLLATE BINARY")
-	if err != nil {
+	var paths []string
+	if err := i.db.SelectContext(ctx, &paths,
+		"SELECT path FROM files WHERE is_dir = 1 ORDER BY path COLLATE BINARY"); err != nil {
 		return nil, fmt.Errorf("query fileexplorer index: %w", err)
 	}
-	defer rows.Close()
-
-	paths := make([]string, 0)
-	for rows.Next() {
-		var directory string
-		if err := rows.Scan(&directory); err != nil {
-			return nil, fmt.Errorf("read fileexplorer index row: %w", err)
-		}
-		paths = append(paths, directory)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate fileexplorer index: %w", err)
+	if paths == nil {
+		paths = make([]string, 0)
 	}
 	return paths, nil
 }

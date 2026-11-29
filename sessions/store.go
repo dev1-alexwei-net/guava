@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -150,21 +152,37 @@ type Store struct {
 	db *sqlx.DB
 }
 
+func sqliteStoreDSN(path string) (string, error) {
+	dsn := path
+	query := url.Values{}
+	if separator := strings.IndexByte(path, '?'); separator >= 0 {
+		dsn = path[:separator]
+		var err error
+		query, err = url.ParseQuery(path[separator+1:])
+		if err != nil {
+			return "", fmt.Errorf("parse SQLite DSN query: %w", err)
+		}
+	}
+	query.Set("_foreign_keys", "on")
+	query.Set("_fk", "on")
+	return dsn + "?" + query.Encode(), nil
+}
+
 // OpenStore opens or creates a session metadata database at path. It must be
 // separate from the fileexplorer index, which the executor opens read-only.
 func OpenStore(path string) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("session store path is required")
 	}
-	sqlDB, err := sql.Open("sqlite", path)
+	dsn, err := sqliteStoreDSN(path)
+	if err != nil {
+		return nil, fmt.Errorf("configure task session store: %w", err)
+	}
+	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open task session store: %w", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if _, err := sqlDB.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("enable task session foreign keys: %w", err)
-	}
 	if err := sqlDB.Ping(); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("connect to task session store: %w", err)
@@ -188,7 +206,7 @@ func OpenStore(path string) (*Store, error) {
 		CREATE INDEX IF NOT EXISTS task_sessions_updated_at
 			ON task_sessions(updated_at DESC, id ASC);
 		CREATE TABLE IF NOT EXISTS session_file_progress (
-			session_id TEXT NOT NULL,
+			session_id TEXT NOT NULL REFERENCES task_sessions(id) ON DELETE CASCADE,
 			file_path TEXT NOT NULL,
 			status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'aborted')),
 			origin TEXT NOT NULL DEFAULT 'new' CHECK (origin IN ('new', 'carried')),
@@ -222,11 +240,96 @@ func OpenStore(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate task session store: %w", err)
 	}
+	if err := (&Store{db: db}).migrateFileProgressSessionCascade(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate task session store: %w", err)
+	}
 	if err := (&Store{db: db}).migrateAccountInstructions(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate task session store: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+// migrateFileProgressSessionCascade rebuilds legacy progress tables with a
+// session foreign key. Orphan progress is reported, never discarded.
+func (s *Store) migrateFileProgressSessionCascade() error {
+	var hasCascade bool
+	if err := s.db.QueryRow(`
+		SELECT EXISTS(
+			SELECT 1 FROM pragma_foreign_key_list(?)
+			WHERE "table" = ? AND "from" = ? AND "to" = ? AND on_delete = ?
+		)
+	`, "session_file_progress", "task_sessions", "session_id", "id", "CASCADE").Scan(&hasCascade); err != nil {
+		return fmt.Errorf("inspect session_file_progress foreign key: %w", err)
+	}
+	if !hasCascade {
+		tx, err := s.db.Beginx()
+		if err != nil {
+			return fmt.Errorf("begin session file progress migration: %w", err)
+		}
+		defer tx.Rollback()
+
+		var orphans int
+		if err := tx.Get(&orphans, `
+			SELECT count(*) FROM session_file_progress AS progress
+			LEFT JOIN task_sessions AS session ON session.id = progress.session_id
+			WHERE session.id IS NULL
+		`); err != nil {
+			return fmt.Errorf("check for orphaned session file progress: %w", err)
+		}
+		if orphans != 0 {
+			return fmt.Errorf("cannot add session_file_progress foreign key: %d orphaned progress row(s) reference missing task_sessions; rows were preserved", orphans)
+		}
+		if _, err := tx.Exec(`
+			CREATE TABLE session_file_progress_migrated (
+				session_id TEXT NOT NULL REFERENCES task_sessions(id) ON DELETE CASCADE,
+				file_path TEXT NOT NULL,
+				status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'aborted')),
+				origin TEXT NOT NULL DEFAULT 'new' CHECK (origin IN ('new', 'carried')),
+				updated_at INTEGER NOT NULL,
+				PRIMARY KEY (session_id, file_path)
+			)
+		`); err != nil {
+			return fmt.Errorf("create cascading session file progress table: %w", err)
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO session_file_progress_migrated (session_id, file_path, status, origin, updated_at)
+			SELECT session_id, file_path, status, origin, updated_at FROM session_file_progress
+		`); err != nil {
+			return fmt.Errorf("copy session file progress: %w", err)
+		}
+		if _, err := tx.Exec(`DROP TABLE session_file_progress`); err != nil {
+			return fmt.Errorf("replace legacy session file progress table: %w", err)
+		}
+		if _, err := tx.Exec(`ALTER TABLE session_file_progress_migrated RENAME TO session_file_progress`); err != nil {
+			return fmt.Errorf("rename migrated session file progress table: %w", err)
+		}
+		if err := checkForeignKeys(tx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit session file progress migration: %w", err)
+		}
+		return nil
+	}
+	return checkForeignKeys(s.db)
+}
+
+func checkForeignKeys(db interface {
+	QueryRow(string, ...any) *sql.Row
+}) error {
+	var table, parent string
+	var rowID sql.NullInt64
+	var foreignKeyID int
+	err := db.QueryRow(`PRAGMA foreign_key_check`).Scan(&table, &rowID, &parent, &foreignKeyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check session store foreign keys: %w", err)
+	}
+	return fmt.Errorf("check session store foreign keys: table %s row %v references missing row in %s (constraint %d)", table, rowID, parent, foreignKeyID)
 }
 
 // migrateSessionAccount adds the account relationship to stores created
@@ -378,9 +481,8 @@ func (s *Store) Get(ctx context.Context, id string) (Record, error) {
 	return row.record(), nil
 }
 
-// Delete removes one saved session record, its per-file progress, and all of
-// its persisted history. Deleting an unknown ID returns ErrNotFound, matching
-// Get and Update.
+// Delete removes one saved session record and its dependent file progress.
+// Deleting an unknown ID returns ErrNotFound, matching Get and Update.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	if s == nil || s.db == nil {
 		return errors.New("task session store is not open")
@@ -388,12 +490,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	if id == "" {
 		return errors.New("task session ID is required")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin task session deletion: %w", err)
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `DELETE FROM task_sessions WHERE id = ?`, id)
+	result, err := s.db.ExecContext(ctx, `DELETE FROM task_sessions WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete task session: %w", err)
 	}
@@ -403,12 +500,6 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	}
 	if rows == 0 {
 		return fmt.Errorf("%w: %q", ErrNotFound, id)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_file_progress WHERE session_id = ?`, id); err != nil {
-		return fmt.Errorf("delete task session file progress: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit task session deletion: %w", err)
 	}
 	return nil
 }

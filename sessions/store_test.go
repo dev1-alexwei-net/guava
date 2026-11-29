@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -35,6 +36,7 @@ func TestStorePersistsSessionConfigurationAndLifecycleAcrossReopen(t *testing.T)
 	if created.ID == "" {
 		t.Fatal("Create returned empty ID")
 	}
+	assertUUIDv4(t, created.ID)
 	if created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
 		t.Fatalf("Create returned unset timestamps: %+v", created)
 	}
@@ -60,6 +62,63 @@ func TestStorePersistsSessionConfigurationAndLifecycleAcrossReopen(t *testing.T)
 		!loaded.CreatedAt.Equal(created.CreatedAt) ||
 		!loaded.UpdatedAt.Equal(created.UpdatedAt) {
 		t.Errorf("loaded record = %+v, want stored session identity, configuration, lifecycle, and timestamps", loaded)
+	}
+}
+
+func TestStoreCreatePreservesCallerProvidedIDAcrossUpdateAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.sqlite")
+	const suppliedID = "imported-session-id"
+	store, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	created, err := store.Create(context.Background(), Record{
+		ID: suppliedID, AgentID: "writer", RootDirectory: "/srv/guava",
+		DatabaseFile: "/data/fileexplorer.sqlite", Status: StatusActive,
+	})
+	if err != nil {
+		t.Fatalf("Create with supplied ID: %v", err)
+	}
+	if created.ID != suppliedID {
+		t.Fatalf("Create ID = %q, want supplied ID %q", created.ID, suppliedID)
+	}
+
+	updated, err := store.Update(context.Background(), Record{
+		ID: suppliedID, AgentID: "writer", RootDirectory: "/srv/guava",
+		DatabaseFile: "/data/fileexplorer.sqlite", Status: StatusPaused,
+	})
+	if err != nil {
+		t.Fatalf("Update supplied ID: %v", err)
+	}
+	if updated.ID != suppliedID {
+		t.Fatalf("Update ID = %q, want supplied ID %q", updated.ID, suppliedID)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	store, err = OpenStore(path)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer store.Close()
+	loaded, err := store.Get(context.Background(), suppliedID)
+	if err != nil {
+		t.Fatalf("Get supplied ID after reopen: %v", err)
+	}
+	if loaded.ID != suppliedID || loaded.Status != StatusPaused {
+		t.Errorf("loaded record = %+v, want supplied ID %q and paused status", loaded, suppliedID)
+	}
+}
+
+func assertUUIDv4(t *testing.T, value string) {
+	t.Helper()
+	id, err := uuid.Parse(value)
+	if err != nil {
+		t.Fatalf("ID %q is not a UUID: %v", value, err)
+	}
+	if id.Version() != 4 || id.Variant() != uuid.RFC4122 {
+		t.Errorf("ID %q has version %d and variant %v, want UUIDv4/RFC4122", value, id.Version(), id.Variant())
 	}
 }
 
@@ -716,6 +775,7 @@ func TestEnsureAccountInitializesOnceAndPreservesExistingRows(t *testing.T) {
 	if len(first.ID) != 36 || first.ID[8] != '-' || first.ID[13] != '-' || first.ID[18] != '-' || first.ID[23] != '-' {
 		t.Errorf("account ID %q is not a UUID", first.ID)
 	}
+	assertUUIDv4(t, first.ID)
 	if first.Host != initial.Host || first.Port != initial.Port || first.DatabasePath != initial.DatabasePath || first.RootPath != initial.RootPath || first.GatewayURL != initial.GatewayURL || first.AgentID != initial.AgentID || first.FileExplorerURL != DefaultAccountSettings().FileExplorerURL || first.Instructions != DefaultAccountSettings().Instructions || !first.AppendNearestInstructions {
 		t.Errorf("initialized settings = %+v, want supplied values and missing-field defaults", first)
 	}

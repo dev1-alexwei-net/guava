@@ -147,114 +147,181 @@ func (r *renderer) WritePage(w http.ResponseWriter, status int, data pageData) {
 	_ = r.Render(w, data)
 }
 
+type uiStateContextKey struct{}
+
+// uiState contains only preferences and a validated clipboard selection that
+// may persist across explorer navigation.
+type uiState struct {
+	theme, wrap, pane, column    string
+	clipboardMode, clipboardPath string
+}
+
+func parseUIState(request *http.Request) uiState {
+	state := uiState{column: defaultColumn}
+	if request == nil || request.URL == nil {
+		return state
+	}
+	query := request.URL.Query()
+	if query.Get("theme") == "dark" {
+		state.theme = "dark"
+	}
+	if query.Get("wrap") == "off" {
+		state.wrap = "off"
+	}
+	if query.Get("pane") == "collapsed" {
+		state.pane = "collapsed"
+	}
+	if width := query.Get("width"); isValidColumn(width) {
+		state.column = width
+	}
+	mode, clipboardPath := query.Get("clipboard_mode"), query.Get("clipboard_path")
+	if (mode == "copy" || mode == "cut") && clipboardPath != "" {
+		state.clipboardMode, state.clipboardPath = mode, clipboardPath
+	}
+	return state
+}
+
+func requestUIState(request *http.Request) uiState {
+	if request != nil {
+		if state, ok := request.Context().Value(uiStateContextKey{}).(uiState); ok {
+			return state
+		}
+	}
+	return parseUIState(request)
+}
+
+// url merges normalized persistent state into a link once, retaining only
+// parameters already on the target plus the explicit persistent allowlist.
+func (state uiState) url(target string, carryClipboard bool) string {
+	if target == "" {
+		return ""
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	query := u.Query()
+	setStateValue(query, "theme", state.theme, "dark")
+	setStateValue(query, "wrap", state.wrap, "off")
+	setStateValue(query, "pane", state.pane, "collapsed")
+	if state.column != defaultColumn {
+		query.Set("width", state.column)
+	} else {
+		query.Del("width")
+	}
+	if carryClipboard {
+		mode, clipboardPath := state.clipboardMode, state.clipboardPath
+		if mode == "" {
+			mode, clipboardPath = query.Get("clipboard_mode"), query.Get("clipboard_path")
+		}
+		if (mode == "copy" || mode == "cut") && clipboardPath != "" {
+			query.Set("clipboard_mode", mode)
+			query.Set("clipboard_path", clipboardPath)
+		} else {
+			query.Del("clipboard_mode")
+			query.Del("clipboard_path")
+		}
+	} else {
+		query.Del("clipboard_mode")
+		query.Del("clipboard_path")
+	}
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func setStateValue(query url.Values, key, value, persistentValue string) {
+	if value == persistentValue {
+		query.Set(key, value)
+	} else {
+		query.Del(key)
+	}
+}
+
+func (state uiState) toggleURL(current *url.URL, key string) string {
+	u := &url.URL{Path: "/"}
+	if current != nil {
+		u.Path, u.RawPath, u.RawQuery = current.Path, current.RawPath, current.RawQuery
+		if u.Path == "" {
+			u.Path = "/"
+		}
+	}
+	switch key {
+	case "theme":
+		if state.theme == "dark" {
+			state.theme = ""
+		} else {
+			state.theme = "dark"
+		}
+	case "wrap":
+		if state.wrap == "off" {
+			state.wrap = ""
+		} else {
+			state.wrap = "off"
+		}
+	case "pane":
+		if state.pane == "collapsed" {
+			state.pane = ""
+		} else {
+			state.pane = "collapsed"
+		}
+	case "width":
+		state.column = nextColumn(state.column)
+	default:
+		return u.String()
+	}
+	return state.url(u.String(), true)
+}
+
 func (r *renderer) ForRequest(data pageData, request *http.Request) pageData {
 	if request == nil || request.URL == nil {
 		return data
 	}
-
-	theme := requestedTheme(request)
-	wrap := requestedWrap(request)
-	pane := requestedPreviewPane(request)
-	column := requestedColumn(request)
-	data.Theme = theme
-	data.Wrap = wrap
-	data.PreviewPane = pane
-	data.Column = column
-	data.ListingColumn = listingColumn(column)
-	data.NextColumn = nextColumn(column)
-	data.HomeURL = r.withState("/", theme, wrap, pane, column)
-	data.ThemeToggleURL = r.toggleThemeURL(request.URL, theme)
-	data.WrapToggleURL = r.toggleWrapURL(request.URL, wrap)
-	data.PreviewPaneToggleURL = r.togglePreviewPaneURL(request.URL, pane)
-	data.ColumnToggleURL = r.toggleColumnURL(request.URL, column)
-	data.MkdirAction = r.withState("/mkdir", theme, wrap, pane, column)
-	data.CreateFileAction = r.withState("/create-file", theme, wrap, pane, column)
-	data.UploadAction = r.withState("/upload", theme, wrap, pane, column)
-	data.DeleteAction = r.withState("/delete", theme, wrap, pane, column)
-	data.RenameAction = r.withState("/rename", theme, wrap, pane, column)
-	data.PasteAction = ""
-	data.MoveAction = r.withState("/move", theme, wrap, pane, column)
+	state := requestUIState(request)
+	data.Theme = state.theme
+	data.Wrap = state.wrap
+	data.PreviewPane = state.pane
+	data.Column = state.column
+	data.ListingColumn = listingColumn(state.column)
+	data.NextColumn = nextColumn(state.column)
+	data.HomeURL = state.url("/", true)
+	data.ThemeToggleURL = state.toggleURL(request.URL, "theme")
+	data.WrapToggleURL = state.toggleURL(request.URL, "wrap")
+	data.PreviewPaneToggleURL = state.toggleURL(request.URL, "pane")
+	data.ColumnToggleURL = state.toggleURL(request.URL, "width")
+	data.MkdirAction = state.url("/mkdir", true)
+	data.CreateFileAction = state.url("/create-file", true)
+	data.UploadAction = state.url("/upload", true)
+	data.DeleteAction = state.url("/delete", true)
+	data.RenameAction = state.url("/rename", true)
+	data.MoveAction = state.url("/move", true)
 	data.Notice = request.URL.Query().Get("notice")
-	data.ClipboardMode = request.URL.Query().Get("clipboard_mode")
-	data.ClipboardPath = request.URL.Query().Get("clipboard_path")
-	if (data.ClipboardMode != "copy" && data.ClipboardMode != "cut") || data.ClipboardPath == "" {
-		data.ClipboardMode, data.ClipboardPath = "", ""
-	} else {
+	data.ClipboardMode, data.ClipboardPath = state.clipboardMode, state.clipboardPath
+	if data.ClipboardMode != "" {
 		data.ClipboardName = path.Base(data.ClipboardPath)
-		data.PasteAction = r.withState(r.MoveURL(data.ClipboardPath, data.ClipboardMode, data.Current, data.Current), theme, wrap, pane, column)
+		data.PasteAction = state.url(r.MoveURL(data.ClipboardPath, data.ClipboardMode, data.Current, data.Current), true)
+	} else {
+		data.PasteAction = ""
 	}
-	carryClipboard := func(target string) string {
-		if target == "" || data.ClipboardMode == "" {
-			return target
-		}
-		u, err := url.Parse(target)
-		if err != nil {
-			return target
-		}
-		query := u.Query()
-		query.Set("clipboard_mode", data.ClipboardMode)
-		query.Set("clipboard_path", data.ClipboardPath)
-		u.RawQuery = query.Encode()
-		return u.String()
-	}
-	data.HomeURL = carryClipboard(data.HomeURL)
-	data.ThemeToggleURL = carryClipboard(data.ThemeToggleURL)
-	data.WrapToggleURL = carryClipboard(data.WrapToggleURL)
-	data.PreviewPaneToggleURL = carryClipboard(data.PreviewPaneToggleURL)
-	data.ColumnToggleURL = carryClipboard(data.ColumnToggleURL)
-	data.MkdirAction = carryClipboard(data.MkdirAction)
-	data.CreateFileAction = carryClipboard(data.CreateFileAction)
-	data.UploadAction = carryClipboard(data.UploadAction)
-	data.DeleteAction = carryClipboard(data.DeleteAction)
-	data.RenameAction = carryClipboard(data.RenameAction)
-	data.PasteAction = carryClipboard(data.PasteAction)
-	data.MoveAction = carryClipboard(data.MoveAction)
-	data.ParentURL = carryClipboard(r.withState(data.ParentURL, theme, wrap, pane, column))
-	data.EditorURL = carryClipboard(r.withState(data.EditorURL, theme, wrap, pane, column))
-	data.PreviewReturnURL = carryClipboard(r.withState(data.PreviewReturnURL, theme, wrap, pane, column))
-	data.PreviewDownloadURL = carryClipboard(r.withState(data.PreviewDownloadURL, theme, wrap, pane, column))
-	data.ReturnURL = carryClipboard(r.withState(data.ReturnURL, theme, wrap, pane, column))
+	data.ParentURL = state.url(data.ParentURL, true)
+	data.EditorURL = state.url(data.EditorURL, true)
+	data.PreviewReturnURL = state.url(data.PreviewReturnURL, true)
+	data.PreviewDownloadURL = state.url(data.PreviewDownloadURL, true)
+	data.ReturnURL = state.url(data.ReturnURL, true)
 	for i := range data.Breadcrumbs {
-		data.Breadcrumbs[i].URL = carryClipboard(r.withState(data.Breadcrumbs[i].URL, theme, wrap, pane, column))
+		data.Breadcrumbs[i].URL = state.url(data.Breadcrumbs[i].URL, true)
 	}
 	for i := range data.Items {
 		item := &data.Items[i]
-		item.URL = carryClipboard(r.withState(item.URL, theme, wrap, pane, column))
-		item.PreviewURL = carryClipboard(r.withState(item.PreviewURL, theme, wrap, pane, column))
+		item.URL = state.url(item.URL, true)
+		item.PreviewURL = state.url(item.PreviewURL, true)
 		for a := range item.Actions {
-			item.Actions[a].Href = carryClipboard(r.withState(item.Actions[a].Href, theme, wrap, pane, column))
+			item.Actions[a].Href = state.url(item.Actions[a].Href, true)
 		}
 		for a := range item.SecondaryActions {
-			item.SecondaryActions[a].Href = carryClipboard(r.withState(item.SecondaryActions[a].Href, theme, wrap, pane, column))
+			item.SecondaryActions[a].Href = state.url(item.SecondaryActions[a].Href, true)
 		}
 	}
 	return data
-}
-
-func requestedTheme(request *http.Request) string {
-	if request != nil && request.URL != nil && request.URL.Query().Get("theme") == "dark" {
-		return "dark"
-	}
-	return ""
-}
-
-// requestedWrap reports the preview wrap preference from the URL. Wrap is on
-// by default; "off" is the only explicit state, mirroring requestedTheme.
-func requestedWrap(request *http.Request) string {
-	if request != nil && request.URL != nil && request.URL.Query().Get("wrap") == "off" {
-		return "off"
-	}
-	return ""
-}
-
-// requestedPreviewPane reports the large-screen preview pane state from the
-// URL. The pane is expanded by default; "collapsed" is the only explicit
-// state, mirroring requestedWrap.
-func requestedPreviewPane(request *http.Request) string {
-	if request != nil && request.URL != nil && request.URL.Query().Get("pane") == "collapsed" {
-		return "collapsed"
-	}
-	return ""
 }
 
 // previewColumns are the discrete large-screen preview column widths offered
@@ -266,19 +333,6 @@ var previewColumns = []string{"4", "5", "6", "8", "9"}
 // defaultColumn is the preview width of the current layout (col-lg-5); it
 // stays out of the URL the way the other defaults do.
 const defaultColumn = "5"
-
-// requestedColumn reports the large-screen preview column width from the
-// URL. The default width stays out of the URL, mirroring the other
-// preferences; values outside the offered set fall back to the default so a
-// hand-edited URL can never break the row.
-func requestedColumn(request *http.Request) string {
-	if request != nil && request.URL != nil {
-		if width := request.URL.Query().Get("width"); isValidColumn(width) {
-			return width
-		}
-	}
-	return defaultColumn
-}
 
 func isValidColumn(width string) bool {
 	for _, candidate := range previewColumns {
@@ -308,106 +362,6 @@ func nextColumn(width string) string {
 		}
 	}
 	return previewColumns[0]
-}
-
-// withState applies the URL-driven page preferences to a link the way the
-// theme parameter already rides every explorer link: each preference is
-// present only in its non-default state (theme=dark, wrap=off,
-// pane=collapsed, width=N), so defaults stay out of the URL and navigation
-// carries the user's choices forward.
-func (r *renderer) withState(target string, theme, wrap, pane, column string) string {
-	if target == "" {
-		return ""
-	}
-	u, err := url.Parse(target)
-	if err != nil {
-		return target
-	}
-	query := u.Query()
-	if theme == "dark" {
-		query.Set("theme", "dark")
-	} else {
-		query.Del("theme")
-	}
-	if wrap == "off" {
-		query.Set("wrap", "off")
-	} else {
-		query.Del("wrap")
-	}
-	if pane == "collapsed" {
-		query.Set("pane", "collapsed")
-	} else {
-		query.Del("pane")
-	}
-	if column != defaultColumn {
-		query.Set("width", column)
-	} else {
-		query.Del("width")
-	}
-	u.RawQuery = query.Encode()
-	return u.String()
-}
-
-// canonicalQuery aligns the width parameter with what the page actually
-// rendered: an invalid value and the default drop out of the URL the way the
-// other defaults do, since the page falls back to the default width for both
-// anyway. A valid non-default width is kept so the preference survives the
-// round trip.
-func canonicalQuery(query url.Values) {
-	width := query.Get("width")
-	if !isValidColumn(width) || width == defaultColumn {
-		query.Del("width")
-	}
-}
-
-func (r *renderer) toggleThemeURL(current *url.URL, theme string) string {
-	return toggleURL(current, "theme", "dark", theme != "dark")
-}
-
-// toggleWrapURL flips the wrap preference on the current page's URL, keeping
-// every other query value, mirroring toggleThemeURL.
-func (r *renderer) toggleWrapURL(current *url.URL, wrap string) string {
-	return toggleURL(current, "wrap", "off", wrap != "off")
-}
-
-// toggleColumnURL advances the large-screen preview column width through the
-// offered set on the current page's URL, keeping every other query value,
-// mirroring togglePreviewPaneURL. The toggle always targets the page's own
-// path, so the selected file survives the round trip, and the default width
-// drops out of the URL the way the other defaults do.
-func (r *renderer) toggleColumnURL(current *url.URL, column string) string {
-	next := nextColumn(column)
-	return toggleURL(current, "width", next, next != defaultColumn)
-}
-
-// togglePreviewPaneURL flips the large-screen preview pane state on the
-// current page's URL, keeping every other query value, mirroring
-// toggleWrapURL. The toggle always targets the page's own path, so expanding
-// restores the preview for the same file the page rendered and the selected
-// file survives the round trip.
-func (r *renderer) togglePreviewPaneURL(current *url.URL, pane string) string {
-	return toggleURL(current, "pane", "collapsed", pane != "collapsed")
-}
-
-// toggleURL changes one preference without disturbing the current page or
-// its other query values. Default preferences are omitted from the URL.
-func toggleURL(current *url.URL, key, value string, enabled bool) string {
-	u := &url.URL{Path: "/"}
-	if current != nil {
-		u.Path, u.RawPath, u.RawQuery = current.Path, current.RawPath, current.RawQuery
-		if u.Path == "" {
-			u.Path = "/"
-		}
-	}
-	query := u.Query()
-	if enabled {
-		query.Set(key, value)
-	} else {
-		query.Del(key)
-	}
-	canonicalQuery(query)
-	u.RawQuery = query.Encode()
-	return u.String()
 }
 
 func (r *renderer) Stylesheet(c *gin.Context) {

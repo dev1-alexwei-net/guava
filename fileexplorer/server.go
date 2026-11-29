@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -138,7 +139,11 @@ func (a *application) buildRoutes() *gin.Engine {
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 	router.HandleMethodNotAllowed = true
-	router.Use(web.SecurityHeaders(), func(c *gin.Context) {
+	router.Use(func(c *gin.Context) {
+		state := parseUIState(c.Request)
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), uiStateContextKey{}, state))
+		c.Next()
+	}, web.SecurityHeaders(), func(c *gin.Context) {
 		if requestHasTraversal(c.Request.URL.Path) {
 			a.renderError(c.Writer, c.Request, http.StatusBadRequest, "Invalid path")
 			c.Abort()
@@ -463,29 +468,7 @@ func (e *application) redirectToDirectory(w http.ResponseWriter, r *http.Request
 	if current == "" {
 		target = "/"
 	}
-	http.Redirect(w, r, preserveClipboard(e.renderer.withState(target, requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r)), r), http.StatusSeeOther)
-}
-
-func preserveClipboard(target string, r *http.Request) string {
-	if r == nil || r.URL == nil {
-		return target
-	}
-	mode, source := r.URL.Query().Get("clipboard_mode"), r.URL.Query().Get("clipboard_path")
-	if mode != "copy" && mode != "cut" {
-		return target
-	}
-	if source == "" {
-		return target
-	}
-	u, err := url.Parse(target)
-	if err != nil {
-		return target
-	}
-	query := u.Query()
-	query.Set("clipboard_mode", mode)
-	query.Set("clipboard_path", source)
-	u.RawQuery = query.Encode()
-	return u.String()
+	http.Redirect(w, r, requestUIState(r).url(target, true), http.StatusSeeOther)
 }
 
 func (e *application) selectClipboard(c *gin.Context) {
@@ -520,7 +503,7 @@ func (e *application) selectClipboard(c *gin.Context) {
 	}
 	query := url.Values{"clipboard_mode": {mode}, "clipboard_path": {rel}, "notice": {strings.Title(mode) + " ready: " + path.Base(rel) + ". Choose a destination folder and paste."}}
 	targetURL := returnTo + "?" + query.Encode()
-	http.Redirect(w, r, e.renderer.withState(targetURL, requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r)), http.StatusSeeOther)
+	http.Redirect(w, r, requestUIState(r).url(targetURL, true), http.StatusSeeOther)
 }
 
 func (e *application) pasteFile(c *gin.Context) {
@@ -555,7 +538,7 @@ func (e *application) pasteFile(c *gin.Context) {
 		target = "/"
 	}
 	target += "?" + url.Values{"notice": {message}}.Encode()
-	http.Redirect(w, r, e.renderer.withState(target, requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r)), http.StatusSeeOther)
+	http.Redirect(w, r, requestUIState(r).url(target, false), http.StatusSeeOther)
 }
 
 func bindLimitedForm(c *gin.Context, form any, limit int64) error {
@@ -591,7 +574,7 @@ func (e *application) redirectMutationError(w http.ResponseWriter, r *http.Reque
 		target = e.renderer.ItemURL(current, true)
 	}
 	query := url.Values{"error": {message}, "status": {fmt.Sprint(status)}}
-	http.Redirect(w, r, preserveClipboard(e.renderer.withState(target+"?"+query.Encode(), requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r)), r), http.StatusSeeOther)
+	http.Redirect(w, r, requestUIState(r).url(target+"?"+query.Encode(), true), http.StatusSeeOther)
 }
 
 func mutationParent(r *http.Request) string {
@@ -718,7 +701,7 @@ func (e *application) saveFile(c *gin.Context) {
 		e.renderError(w, r, status, message)
 		return
 	}
-	http.Redirect(w, r, e.renderer.withState(e.renderer.EditorURL(rel)+"?saved=1", requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r)), http.StatusSeeOther)
+	http.Redirect(w, r, requestUIState(r).url(e.renderer.EditorURL(rel)+"?saved=1", false), http.StatusSeeOther)
 }
 
 func (e *application) confirmationTarget(w http.ResponseWriter, r *http.Request, requested, action string) (string, bool) {
@@ -926,6 +909,6 @@ func (e *application) submitMove(c *gin.Context) {
 		target = "/"
 	}
 	query := url.Values{"notice": {message}}
-	target = e.renderer.withState(target+"?"+query.Encode(), requestedTheme(r), requestedWrap(r), requestedPreviewPane(r), requestedColumn(r))
+	target = requestUIState(r).url(target+"?"+query.Encode(), false)
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }

@@ -19,15 +19,11 @@ import (
 var pageFiles embed.FS
 
 type renderer struct {
-	page   *template.Template
-	assets embed.FS
+	page *template.Template
 }
 
 func newRenderer() *renderer {
-	return &renderer{
-		page:   template.Must(template.ParseFS(pageFiles, "templates/index.html")),
-		assets: pageFiles,
-	}
+	return &renderer{page: template.Must(template.ParseFS(pageFiles, "templates/index.html"))}
 }
 
 type pageData struct {
@@ -141,10 +137,10 @@ func (r *renderer) Render(w io.Writer, data pageData) error {
 	return r.page.ExecuteTemplate(w, "index.html", data)
 }
 
-func (r *renderer) WritePage(w http.ResponseWriter, status int, data pageData) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	_ = r.Render(w, data)
+// WritePage delegates execution to Gin; template failures are retained in
+// c.Errors and abort the context, while the requested status remains explicit.
+func (r *renderer) WritePage(c *gin.Context, status int, data pageData) {
+	c.HTML(status, "index.html", data)
 }
 
 type uiStateContextKey struct{}
@@ -362,18 +358,6 @@ func nextColumn(width string) string {
 		}
 	}
 	return previewColumns[0]
-}
-
-func (r *renderer) Stylesheet(c *gin.Context) {
-	css, err := r.assets.ReadFile("static/bootstrap.min.css")
-	if err != nil {
-		http.Error(c.Writer, "stylesheet unavailable", http.StatusInternalServerError)
-		return
-	}
-	c.Header("Content-Type", "text/css; charset=utf-8")
-	c.Header("Cache-Control", "public, max-age=3600")
-	c.Status(http.StatusOK)
-	_, _ = c.Writer.Write(css)
 }
 
 func (r *renderer) Directory(current string, entries []Entry, pageError string) pageData {

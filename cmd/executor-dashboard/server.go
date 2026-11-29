@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -35,7 +36,6 @@ type dashboard struct {
 	account          sessions.AccountSettings
 	config           executor.Config
 	logLevel         slog.Level
-	page             *template.Template
 	databasePath     string
 	sessionStorePath string
 	routes           *gin.Engine
@@ -177,12 +177,12 @@ func newDashboardWithAccountSettings(config executor.Config, logLevel slog.Level
 		account:          account,
 		config:           config,
 		logLevel:         logLevel,
-		page:             page,
 		databasePath:     config.DatabasePath,
 		sessionStorePath: sessionStorePath,
 	}
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	router.SetHTMLTemplate(page)
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 	router.HandleMethodNotAllowed = true
@@ -196,7 +196,13 @@ func newDashboardWithAccountSettings(config executor.Config, logLevel slog.Level
 	router.POST("/resume", app.resume)
 	router.POST("/sessions/delete", app.deleteSession)
 	router.POST("/stop", app.stop)
-	router.Match([]string{http.MethodGet, http.MethodHead}, "/static/bootstrap.min.css", app.stylesheet)
+	staticFiles, err := fs.Sub(dashboardFiles, "static")
+	if err != nil {
+		controller.Close()
+		_ = store.Close()
+		return nil, err
+	}
+	router.Match([]string{http.MethodGet, http.MethodHead}, "/static/bootstrap.min.css", web.EmbeddedStaticFiles(staticFiles, "/static/"))
 	app.routes = router
 	return app, nil
 }
@@ -215,9 +221,8 @@ func (d *dashboard) Close() {
 }
 
 func (d *dashboard) showSettings(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+	r := c.Request
+	c.Header("Cache-Control", "no-store")
 	data := settingsPageData{Account: d.account, Theme: parseTheme(c.Request.URL.Query().Get("theme")), Error: c.Request.URL.Query().Get("error")}
 	suggested, err := tasks.LookupConstant(r.Context(), d.account.DatabasePath, conversations.InstructionsKey)
 	if err != nil {
@@ -225,13 +230,12 @@ func (d *dashboard) showSettings(c *gin.Context) {
 	} else {
 		data.SuggestedInstructions = suggested
 	}
-	if err := d.page.ExecuteTemplate(w, "settings.html", data); err != nil {
-		http.Error(w, "settings unavailable", http.StatusInternalServerError)
-	}
+	// Gin retains template execution errors in c.Errors and aborts the request.
+	c.HTML(http.StatusOK, "settings.html", data)
 }
 
 func (d *dashboard) saveSettings(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	form, err := accountSettingsFromForm(c)
 	settings := form.accountSettings()
 	if err == nil && form.ResetInstructions == "1" {
@@ -241,28 +245,28 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 		err = fmt.Errorf("the fileexplorer database must be separate from the task session metadata database")
 	}
 	if err != nil {
-		redirectSettings(w, r, err)
+		redirectSettings(c, err)
 		return
 	}
 	if d.controller.Snapshot().Status == "running" || d.controller.Snapshot().Status == "stopping" {
-		redirectSettings(w, r, fmt.Errorf("stop the executor before changing account settings"))
+		redirectSettings(c, fmt.Errorf("stop the executor before changing account settings"))
 		return
 	}
 	if accountSettingsEqual(d.account, settings) {
-		respondRedirect(w, r, url.Values{"notice": {"settings_unchanged"}})
+		respondRedirect(c, url.Values{"notice": {"settings_unchanged"}})
 		return
 	}
 	config := d.config
 	config.Settings = settings.Settings
 	controller, err := newExecutorController(config, d.logLevel, d.store, d.account.ID)
 	if err != nil {
-		redirectSettings(w, r, err)
+		redirectSettings(c, err)
 		return
 	}
 	updated, err := d.store.ReplaceAccount(r.Context(), d.account.ID, settings)
 	if err != nil {
 		controller.Close()
-		redirectSettings(w, r, err)
+		redirectSettings(c, err)
 		return
 	}
 	controller.sessionManager.accountID = updated.ID
@@ -271,7 +275,7 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 	d.account = updated
 	d.config = config
 	d.databasePath = updated.DatabasePath
-	respondRedirect(w, r, url.Values{"notice": {"settings_saved"}})
+	respondRedirect(c, url.Values{"notice": {"settings_saved"}})
 }
 
 func (form accountSettingsForm) accountSettings() sessions.AccountSettings {
@@ -320,7 +324,8 @@ func accountSettingsEqual(a, b sessions.AccountSettings) bool {
 	return a == b
 }
 
-func redirectSettings(w http.ResponseWriter, r *http.Request, err error) {
+func redirectSettings(c *gin.Context, err error) {
+	r := c.Request
 	query := url.Values{}
 	if theme := parseTheme(r.URL.Query().Get("theme")); theme == "dark" {
 		query.Set("theme", theme)
@@ -328,11 +333,11 @@ func redirectSettings(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
 		query.Set("error", err.Error())
 	}
-	http.Redirect(w, r, "/settings?"+query.Encode(), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, "/settings?"+query.Encode())
 }
 
 func (d *dashboard) show(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	subdirectories, subdirectoryErr := d.subdirectories(r.Context())
 	if subdirectoryErr != nil {
 		// The page still renders: the select falls back to the root option
@@ -352,11 +357,9 @@ func (d *dashboard) show(c *gin.Context) {
 	// permanent deletion" action, and a second click performs the POST.
 	data.ArmedDeleteID = strings.TrimSpace(c.Request.URL.Query().Get("arming"))
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := d.page.ExecuteTemplate(w, "dashboard.html", data); err != nil {
-		http.Error(w, "dashboard unavailable", http.StatusInternalServerError)
-	}
+	c.Header("Cache-Control", "no-store")
+	// Gin retains template execution errors in c.Errors and aborts the request.
+	c.HTML(http.StatusOK, "dashboard.html", data)
 }
 
 // pendingFiles reads the session's unfinished file set for the dashboard's
@@ -490,21 +493,7 @@ func sessionDuration(snapshot executorSnapshot) string {
 	return elapsed.Round(time.Second).String()
 }
 
-func (d *dashboard) stylesheet(c *gin.Context) {
-	w := c.Writer
-	css, err := dashboardFiles.ReadFile("static/bootstrap.min.css")
-	if err != nil {
-		http.Error(w, "stylesheet unavailable", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(css)
-}
-
 func (d *dashboard) start(c *gin.Context) {
-	w, r := c.Writer, c.Request
 	var form startForm
 	err := c.ShouldBindWith(&form, binding.FormPost)
 	if err == nil && strings.TrimSpace(form.SessionID) != "" {
@@ -516,7 +505,7 @@ func (d *dashboard) start(c *gin.Context) {
 			err = d.controller.Start(subdirectory)
 		}
 	}
-	redirectDashboard(w, r, err)
+	redirectDashboard(c, err)
 }
 
 // selectedSubdirectory reads the subdirectory the user selected in the
@@ -543,7 +532,6 @@ func (d *dashboard) selectedSubdirectory(selection string, c *gin.Context) (stri
 }
 
 func (d *dashboard) resume(c *gin.Context) {
-	w, r := c.Writer, c.Request
 	var form resumeForm
 	err := c.ShouldBindWith(&form, binding.FormPost)
 	if err != nil {
@@ -551,28 +539,28 @@ func (d *dashboard) resume(c *gin.Context) {
 	} else {
 		err = d.controller.Resume(strings.TrimSpace(form.SessionID))
 	}
-	redirectDashboard(w, r, err)
+	redirectDashboard(c, err)
 }
 
 func (d *dashboard) deleteSession(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	var form deleteSessionForm
 	err := c.ShouldBindWith(&form, binding.FormPost)
 	if strings.TrimSpace(form.SessionID) == "" {
-		redirectDashboard(w, r, fmt.Errorf("saved session ID is required"))
+		redirectDashboard(c, fmt.Errorf("saved session ID is required"))
 		return
 	}
 	if err != nil || form.Confirm != "yes" {
-		redirectDashboard(w, r, fmt.Errorf("confirm permanent deletion of the saved session history"))
+		redirectDashboard(c, fmt.Errorf("confirm permanent deletion of the saved session history"))
 		return
 	}
 	if err := d.controller.DeleteSession(strings.TrimSpace(form.SessionID)); err != nil {
-		redirectDashboard(w, r, err)
+		redirectDashboard(c, err)
 		return
 	}
 	query := redirectQuery(r)
 	query.Set("notice", "session_deleted")
-	respondRedirect(w, r, query)
+	respondRedirect(c, query)
 }
 
 func noticeMessage(value string) string {
@@ -589,9 +577,8 @@ func noticeMessage(value string) string {
 }
 
 func (d *dashboard) stop(c *gin.Context) {
-	w, r := c.Writer, c.Request
 	err := d.controller.Stop()
-	redirectDashboard(w, r, err)
+	redirectDashboard(c, err)
 }
 
 func redirectQuery(r *http.Request) url.Values {
@@ -605,20 +592,21 @@ func redirectQuery(r *http.Request) url.Values {
 	return query
 }
 
-func respondRedirect(w http.ResponseWriter, r *http.Request, query url.Values) {
+func respondRedirect(c *gin.Context, query url.Values) {
 	target := "/"
 	if encoded := query.Encode(); encoded != "" {
 		target += "?" + encoded
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, target)
 }
 
-func redirectDashboard(w http.ResponseWriter, r *http.Request, err error) {
+func redirectDashboard(c *gin.Context, err error) {
+	r := c.Request
 	query := redirectQuery(r)
 	if err != nil {
 		query.Set("error", err.Error())
 	}
-	respondRedirect(w, r, query)
+	respondRedirect(c, query)
 }
 
 func parseTheme(value string) string {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"html"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestPreviewRejectsDirectoriesAndMissingFiles(t *testing.T) {
@@ -485,8 +488,32 @@ func TestPageReferencesEmbeddedBootstrapStylesheet(t *testing.T) {
 	if got := css.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("stylesheet security header=%q", got)
 	}
+	if got := css.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("stylesheet cache policy=%q", got)
+	}
 	if !strings.Contains(css.Body.String(), "Bootstrap  v5.3.8") {
 		t.Fatal("served stylesheet is not the pinned Bootstrap version")
+	}
+
+	head := httptest.NewRecorder()
+	h.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/static/bootstrap.min.css", nil))
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("stylesheet HEAD status=%d content-type=%q body=%d bytes", head.Code, head.Header().Get("Content-Type"), head.Body.Len())
+	}
+	for _, target := range []string{"/static/", "/static/BOOTSTRAP-LICENSE.txt", "/static/bootstrap.min.css/"} {
+		response := get(t, h, target)
+		if response.Code != http.StatusNotFound {
+			t.Errorf("GET %s status=%d, want 404", target, response.Code)
+		}
+	}
+	traversal := get(t, h, "/static/../templates/index.html")
+	if traversal.Code != http.StatusBadRequest {
+		t.Errorf("embedded asset traversal status=%d, want 400", traversal.Code)
+	}
+	method := httptest.NewRecorder()
+	h.ServeHTTP(method, httptest.NewRequest(http.MethodPost, "/static/bootstrap.min.css", nil))
+	if method.Code != http.StatusMethodNotAllowed {
+		t.Errorf("stylesheet POST status=%d, want 405", method.Code)
 	}
 
 	license, err := pageFiles.ReadFile("static/BOOTSTRAP-LICENSE.txt")
@@ -895,5 +922,26 @@ func writePreviewFixture(t *testing.T, root, name string, data []byte) {
 	}
 	if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGinTemplateErrorsAreRetainedAndAbortRendering(t *testing.T) {
+	parsed := template.Must(template.New("index.html").Parse(`{{index . "missing"}}`))
+	r := &renderer{page: parsed}
+	engine := gin.New()
+	engine.SetHTMLTemplate(parsed)
+	var renderErrors int
+	engine.GET("/", func(c *gin.Context) {
+		r.WritePage(c, http.StatusTeapot, pageData{})
+		renderErrors = len(c.Errors)
+	})
+
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusTeapot {
+		t.Fatalf("template error status=%d, want explicit status %d", response.Code, http.StatusTeapot)
+	}
+	if renderErrors != 1 || response.Body.Len() != 0 {
+		t.Fatalf("Gin template error handling: errors=%d body=%q, want one retained error and no rendered body", renderErrors, response.Body.String())
 	}
 }

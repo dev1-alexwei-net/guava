@@ -289,10 +289,48 @@ func TestDashboardRouterPreservesRouteMethods(t *testing.T) {
 			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 				t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
 			}
+			if tc.path == "/settings" && rec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+			}
 			if tc.allow != "" && rec.Header().Get("Allow") != tc.allow {
 				t.Errorf("Allow = %q, want %q", rec.Header().Get("Allow"), tc.allow)
 			}
 		})
+	}
+}
+
+func TestDashboardServesOnlyEmbeddedBootstrapAsset(t *testing.T) {
+	app, err := newDashboard(testConfig(t, filepath.Join(t.TempDir(), "missing.sqlite")), slog.LevelInfo, "")
+	if err != nil {
+		t.Fatalf("newDashboard: %v", err)
+	}
+	t.Cleanup(app.Close)
+
+	css := httptest.NewRecorder()
+	app.ServeHTTP(css, httptest.NewRequest(http.MethodGet, "/static/bootstrap.min.css", nil))
+	if css.Code != http.StatusOK || css.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("stylesheet status=%d content-type=%q", css.Code, css.Header().Get("Content-Type"))
+	}
+	if got := css.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("stylesheet cache policy=%q", got)
+	}
+
+	head := httptest.NewRecorder()
+	app.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/static/bootstrap.min.css", nil))
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("stylesheet HEAD status=%d body=%d bytes", head.Code, head.Body.Len())
+	}
+	for _, target := range []string{"/static/", "/static/BOOTSTRAP-LICENSE.txt", "/static/bootstrap.min.css/", "/static/../templates/index.html"} {
+		response := httptest.NewRecorder()
+		app.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusNotFound {
+			t.Errorf("GET %s status=%d, want 404", target, response.Code)
+		}
+	}
+	post := httptest.NewRecorder()
+	app.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/static/bootstrap.min.css", nil))
+	if post.Code != http.StatusMethodNotAllowed {
+		t.Errorf("stylesheet POST status=%d, want 405", post.Code)
 	}
 }
 
@@ -312,6 +350,9 @@ func TestShowRendersDashboardPage(t *testing.T) {
 	}
 	if contentType := rec.Header().Get("Content-Type"); contentType != "text/html; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", contentType)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 	body, err := io.ReadAll(rec.Body)
 	if err != nil {

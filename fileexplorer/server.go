@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
@@ -136,6 +137,7 @@ func (a *application) Handler() http.Handler {
 func (a *application) buildRoutes() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
+	router.SetHTMLTemplate(a.renderer.page)
 	router.RedirectTrailingSlash = false
 	router.RedirectFixedPath = false
 	router.HandleMethodNotAllowed = true
@@ -145,7 +147,7 @@ func (a *application) buildRoutes() *gin.Engine {
 		c.Next()
 	}, web.SecurityHeaders(), func(c *gin.Context) {
 		if requestHasTraversal(c.Request.URL.Path) {
-			a.renderError(c.Writer, c.Request, http.StatusBadRequest, "Invalid path")
+			a.renderError(c, http.StatusBadRequest, "Invalid path")
 			c.Abort()
 			return
 		}
@@ -173,7 +175,11 @@ func (a *application) buildRoutes() *gin.Engine {
 	get("/clipboard/:mode/*path", a.selectClipboard)
 	router.Handle(http.MethodPost, "/paste", a.pasteFile)
 	router.Handle(http.MethodPut, "/paste", a.pasteFile)
-	get("/static/bootstrap.min.css", a.renderer.Stylesheet)
+	staticFiles, err := fs.Sub(pageFiles, "static")
+	if err != nil {
+		panic(err)
+	}
+	get("/static/bootstrap.min.css", web.EmbeddedStaticFiles(staticFiles, "/static/"))
 
 	for _, method := range []string{http.MethodPost, http.MethodPut} {
 		router.Handle(method, "/mkdir", bindFormMutation(a, func(_ *gin.Context, form mkdirForm) (string, error) {
@@ -212,29 +218,29 @@ func routeParam(c *gin.Context, key string) string {
 }
 
 func (e *application) rootPage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	e.renderDirectory(w, r, "", "", r.URL.Query().Get("error"))
+	r := c.Request
+	e.renderDirectory(c, "", "", r.URL.Query().Get("error"))
 }
 
 func (e *application) directoryPage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	e.renderDirectory(w, r, routeParam(c, "path"), "", r.URL.Query().Get("error"))
+	r := c.Request
+	e.renderDirectory(c, routeParam(c, "path"), "", r.URL.Query().Get("error"))
 }
 
 func (e *application) filePage(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	target, err := e.filesystem.Resolve(routeParam(c, "path"))
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return
 	}
 	info, err := e.filesystem.Stat(e.filesystem.Relative(target))
 	if err != nil {
-		e.renderReadError(w, r, err, "File not found", "Unable to read file")
+		e.renderReadError(c, err, "File not found", "Unable to read file")
 		return
 	}
 	if !info.Mode().IsRegular() {
-		e.renderError(w, r, http.StatusNotFound, "File not found")
+		e.renderError(c, http.StatusNotFound, "File not found")
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -244,50 +250,50 @@ func (e *application) filePage(c *gin.Context) {
 	}
 	file, err := e.filesystem.Open(e.filesystem.Relative(target))
 	if err != nil {
-		e.renderError(w, r, http.StatusInternalServerError, "Unable to read file")
+		e.renderError(c, http.StatusInternalServerError, "Unable to read file")
 		return
 	}
 	defer file.Close()
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
-func (e *application) renderReadError(w http.ResponseWriter, r *http.Request, err error, missing, failure string) {
+func (e *application) renderReadError(c *gin.Context, err error, missing, failure string) {
 	if os.IsNotExist(err) {
-		e.renderError(w, r, http.StatusNotFound, missing)
+		e.renderError(c, http.StatusNotFound, missing)
 		return
 	}
-	e.renderError(w, r, http.StatusInternalServerError, failure)
+	e.renderError(c, http.StatusInternalServerError, failure)
 }
 
-func (e *application) renderDirectory(w http.ResponseWriter, r *http.Request, requested string, previewRel string, pageError string) {
+func (e *application) renderDirectory(c *gin.Context, requested string, previewRel string, pageError string) {
 	dir, err := e.filesystem.Resolve(requested)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return
 	}
 	info, err := e.filesystem.Stat(e.filesystem.Relative(dir))
 	if err != nil {
-		e.renderReadError(w, r, err, "Directory not found", "Unable to read directory")
+		e.renderReadError(c, err, "Directory not found", "Unable to read directory")
 		return
 	}
 	if !info.IsDir() {
-		e.renderError(w, r, http.StatusNotFound, "Directory not found")
+		e.renderError(c, http.StatusNotFound, "Directory not found")
 		return
 	}
 	if _, err := e.syncer.Sync(); err != nil {
-		e.renderError(w, r, http.StatusInternalServerError, "Unable to synchronize directory")
+		e.renderError(c, http.StatusInternalServerError, "Unable to synchronize directory")
 		return
 	}
 
 	current := e.filesystem.Relative(dir)
 	entries, err := e.store.List(current)
 	if err != nil {
-		e.renderError(w, r, http.StatusInternalServerError, "Unable to list directory")
+		e.renderError(c, http.StatusInternalServerError, "Unable to list directory")
 		return
 	}
 	data := e.renderer.Directory(current, entries, pageError)
 	e.applyPreview(&data, current, previewRel)
-	e.writePage(w, r, http.StatusOK, data)
+	e.writePage(c, http.StatusOK, data)
 }
 
 // previewPage renders the parent directory of the requested file with the
@@ -296,27 +302,26 @@ func (e *application) renderDirectory(w http.ResponseWriter, r *http.Request, re
 // when the path is /preview/{path}, and hiding it is a plain navigation back
 // to the directory. There is no client-side state or JavaScript.
 func (e *application) previewPage(c *gin.Context) {
-	w, r := c.Writer, c.Request
 	rel := routeParam(c, "path")
 	target, err := e.filesystem.Resolve(rel)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return
 	}
 	info, err := e.filesystem.Stat(e.filesystem.Relative(target))
 	if err != nil {
-		e.renderReadError(w, r, err, "File not found", "Unable to read file")
+		e.renderReadError(c, err, "File not found", "Unable to read file")
 		return
 	}
 	if !info.Mode().IsRegular() {
-		e.renderError(w, r, http.StatusBadRequest, "Preview requires a regular file")
+		e.renderError(c, http.StatusBadRequest, "Preview requires a regular file")
 		return
 	}
 	parent := filepath.ToSlash(filepath.Dir(rel))
 	if parent == "." {
 		parent = ""
 	}
-	e.renderDirectory(w, r, parent, rel, "")
+	e.renderDirectory(c, parent, rel, "")
 }
 
 // applyPreview reads the selected file and delegates page-model preparation to the renderer.
@@ -412,32 +417,32 @@ func bindFormMutation[T any](e *application, operation func(*gin.Context, T) (st
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var form T
 		if err := c.ShouldBindWith(&form, binding.FormPost); err != nil {
-			e.redirectMutationError(w, r, http.StatusBadRequest, "Invalid form")
+			e.redirectMutationError(c, http.StatusBadRequest, "Invalid form")
 			return
 		}
 		current, err := operation(c, form)
-		e.finishMutation(w, r, current, err)
+		e.finishMutation(c, current, err)
 	}
 }
 
-func (e *application) finishMutation(w http.ResponseWriter, r *http.Request, current string, err error) {
+func (e *application) finishMutation(c *gin.Context, current string, err error) {
 	if err == nil {
-		e.redirectToDirectory(w, r, current)
+		e.redirectToDirectory(c, current)
 		return
 	}
 	var interaction *interactionError
 	if errors.As(err, &interaction) {
-		e.redirectMutationError(w, r, interaction.status, interaction.message)
+		e.redirectMutationError(c, interaction.status, interaction.message)
 		return
 	}
-	e.redirectMutationPathError(w, r, err)
+	e.redirectMutationPathError(c, err)
 }
 
 func (e *application) upload(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadSize)
 	if err := r.ParseMultipartForm(maxUploadSize); err != nil {
-		e.redirectMutationError(w, r, http.StatusBadRequest, "Invalid upload")
+		e.redirectMutationError(c, http.StatusBadRequest, "Invalid upload")
 		return
 	}
 	parentValues := r.MultipartForm.Value["parent"]
@@ -447,20 +452,21 @@ func (e *application) upload(c *gin.Context) {
 	}
 	_, parent, err := e.filesystem.ResolveParent(parentInput)
 	if err != nil {
-		e.redirectMutationPathError(w, r, err)
+		e.redirectMutationPathError(c, err)
 		return
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		e.redirectMutationError(w, r, http.StatusBadRequest, "Upload file is required")
+		e.redirectMutationError(c, http.StatusBadRequest, "Upload file is required")
 		return
 	}
 	defer file.Close()
 	current, err := e.mutations.Upload(parent, header.Filename, file)
-	e.finishMutation(w, r, current, err)
+	e.finishMutation(c, current, err)
 }
 
-func (e *application) redirectToDirectory(w http.ResponseWriter, r *http.Request, current string) {
+func (e *application) redirectToDirectory(c *gin.Context, current string) {
+	r := c.Request
 	if current == "." {
 		current = ""
 	}
@@ -468,29 +474,29 @@ func (e *application) redirectToDirectory(w http.ResponseWriter, r *http.Request
 	if current == "" {
 		target = "/"
 	}
-	http.Redirect(w, r, requestUIState(r).url(target, true), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, requestUIState(r).url(target, true))
 }
 
 func (e *application) selectClipboard(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	mode, requested := c.Param("mode"), routeParam(c, "path")
 	if mode != "copy" && mode != "cut" {
-		e.renderError(w, r, http.StatusBadRequest, "Choose copy or cut")
+		e.renderError(c, http.StatusBadRequest, "Choose copy or cut")
 		return
 	}
 	target, err := e.filesystem.Resolve(requested)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return
 	}
 	rel := e.filesystem.Relative(target)
 	info, err := e.filesystem.Stat(rel)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return
 	}
 	if !info.Mode().IsRegular() {
-		e.renderError(w, r, http.StatusBadRequest, "Only regular files can be copied or cut")
+		e.renderError(c, http.StatusBadRequest, "Only regular files can be copied or cut")
 		return
 	}
 	parent := path.Dir(rel)
@@ -503,18 +509,18 @@ func (e *application) selectClipboard(c *gin.Context) {
 	}
 	query := url.Values{"clipboard_mode": {mode}, "clipboard_path": {rel}, "notice": {strings.Title(mode) + " ready: " + path.Base(rel) + ". Choose a destination folder and paste."}}
 	targetURL := returnTo + "?" + query.Encode()
-	http.Redirect(w, r, requestUIState(r).url(targetURL, true), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, requestUIState(r).url(targetURL, true))
 }
 
 func (e *application) pasteFile(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	var form pasteForm
 	if err := bindLimitedForm(c, &form, 1<<20); err != nil {
 		message := "Invalid form"
 		if strings.Contains(err.Error(), "pasteForm.Mode") {
 			message = "Choose copy or cut"
 		}
-		e.redirectMutationError(w, r, http.StatusBadRequest, message)
+		e.redirectMutationError(c, http.StatusBadRequest, message)
 		return
 	}
 	mode, source := form.Mode, form.Source
@@ -522,9 +528,9 @@ func (e *application) pasteFile(c *gin.Context) {
 	if err != nil {
 		var interaction *interactionError
 		if errors.As(err, &interaction) {
-			e.redirectMutationError(w, r, interaction.status, interaction.message)
+			e.redirectMutationError(c, interaction.status, interaction.message)
 		} else {
-			e.redirectMutationPathError(w, r, err)
+			e.redirectMutationPathError(c, err)
 		}
 		return
 	}
@@ -538,7 +544,7 @@ func (e *application) pasteFile(c *gin.Context) {
 		target = "/"
 	}
 	target += "?" + url.Values{"notice": {message}}.Encode()
-	http.Redirect(w, r, requestUIState(r).url(target, false), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, requestUIState(r).url(target, false))
 }
 
 func bindLimitedForm(c *gin.Context, form any, limit int64) error {
@@ -559,12 +565,13 @@ func pathInteraction(err error) *interactionError {
 	}
 }
 
-func (e *application) pathError(w http.ResponseWriter, r *http.Request, err error) {
+func (e *application) pathError(c *gin.Context, err error) {
 	interaction := pathInteraction(err)
-	e.renderError(w, r, interaction.status, interaction.message)
+	e.renderError(c, interaction.status, interaction.message)
 }
 
-func (e *application) redirectMutationError(w http.ResponseWriter, r *http.Request, status int, message string) {
+func (e *application) redirectMutationError(c *gin.Context, status int, message string) {
+	r := c.Request
 	_, current, err := e.filesystem.ResolveParent(mutationParent(r))
 	if err != nil {
 		current = ""
@@ -574,7 +581,7 @@ func (e *application) redirectMutationError(w http.ResponseWriter, r *http.Reque
 		target = e.renderer.ItemURL(current, true)
 	}
 	query := url.Values{"error": {message}, "status": {fmt.Sprint(status)}}
-	http.Redirect(w, r, requestUIState(r).url(target+"?"+query.Encode(), true), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, requestUIState(r).url(target+"?"+query.Encode(), true))
 }
 
 func mutationParent(r *http.Request) string {
@@ -598,9 +605,9 @@ func mutationParent(r *http.Request) string {
 	return parent
 }
 
-func (e *application) redirectMutationPathError(w http.ResponseWriter, r *http.Request, err error) {
+func (e *application) redirectMutationPathError(c *gin.Context, err error) {
 	interaction := pathInteraction(err)
-	e.redirectMutationError(w, r, interaction.status, interaction.message)
+	e.redirectMutationError(c, interaction.status, interaction.message)
 }
 
 func interactionDetails(err error, fallback string) (int, string) {
@@ -619,71 +626,71 @@ func editorSubmissionError(err error) (int, string) {
 	return http.StatusBadRequest, "Invalid editor submission"
 }
 
-func (e *application) renderError(w http.ResponseWriter, r *http.Request, status int, message string) {
-	e.writePage(w, r, status, e.renderer.Error(message))
+func (e *application) renderError(c *gin.Context, status int, message string) {
+	e.writePage(c, status, e.renderer.Error(message))
 }
 
-func (e *application) writePage(w http.ResponseWriter, r *http.Request, status int, data pageData) {
-	e.renderer.WritePage(w, status, e.renderer.ForRequest(data, r))
+func (e *application) writePage(c *gin.Context, status int, data pageData) {
+	e.renderer.WritePage(c, status, e.renderer.ForRequest(data, c.Request))
 }
 
-func (e *application) openEditableFile(w http.ResponseWriter, r *http.Request, requested, inspectError string) (string, *os.File, os.FileInfo, bool) {
+func (e *application) openEditableFile(c *gin.Context, requested, inspectError string) (string, *os.File, os.FileInfo, bool) {
 	target, err := e.filesystem.Resolve(requested)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", nil, nil, false
 	}
 	rel := e.filesystem.Relative(target)
 	file, err := e.filesystem.Open(rel)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", nil, nil, false
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		e.renderError(w, r, http.StatusInternalServerError, inspectError)
+		e.renderError(c, http.StatusInternalServerError, inspectError)
 		return "", nil, nil, false
 	}
 	if !info.Mode().IsRegular() {
 		_ = file.Close()
-		e.renderError(w, r, http.StatusNotFound, "File not found")
+		e.renderError(c, http.StatusNotFound, "File not found")
 		return "", nil, nil, false
 	}
 	if info.Size() > maxEditorSize {
 		_ = file.Close()
-		e.renderError(w, r, http.StatusRequestEntityTooLarge, "This file is too large to edit (maximum 1 MiB)")
+		e.renderError(c, http.StatusRequestEntityTooLarge, "This file is too large to edit (maximum 1 MiB)")
 		return "", nil, nil, false
 	}
 	return rel, file, info, true
 }
 
 func (e *application) editorPage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	rel, file, _, ok := e.openEditableFile(w, r, routeParam(c, "path"), "Unable to read file")
+	r := c.Request
+	rel, file, _, ok := e.openEditableFile(c, routeParam(c, "path"), "Unable to read file")
 	if !ok {
 		return
 	}
 	defer file.Close()
 	content, err := io.ReadAll(io.LimitReader(file, maxEditorSize+1))
 	if err != nil {
-		e.renderError(w, r, http.StatusInternalServerError, "Unable to read file")
+		e.renderError(c, http.StatusInternalServerError, "Unable to read file")
 		return
 	}
 	if len(content) > maxEditorSize {
-		e.renderError(w, r, http.StatusRequestEntityTooLarge, "This file is too large to edit (maximum 1 MiB)")
+		e.renderError(c, http.StatusRequestEntityTooLarge, "This file is too large to edit (maximum 1 MiB)")
 		return
 	}
 	if !utf8.Valid(content) || strings.IndexByte(string(content), 0) >= 0 {
-		e.renderError(w, r, http.StatusUnsupportedMediaType, "This file is not supported by the text editor")
+		e.renderError(c, http.StatusUnsupportedMediaType, "This file is not supported by the text editor")
 		return
 	}
-	e.writePage(w, r, http.StatusOK, e.renderer.Editor(rel, string(content), r.URL.Query().Get("saved") == "1"))
+	e.writePage(c, http.StatusOK, e.renderer.Editor(rel, string(content), r.URL.Query().Get("saved") == "1"))
 }
 
 func (e *application) saveFile(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	rel, file, info, ok := e.openEditableFile(w, r, routeParam(c, "path"), "Unable to inspect file")
+	r := c.Request
+	rel, file, info, ok := e.openEditableFile(c, routeParam(c, "path"), "Unable to inspect file")
 	if !ok {
 		return
 	}
@@ -692,46 +699,45 @@ func (e *application) saveFile(c *gin.Context) {
 	var form editorForm
 	if err := bindLimitedForm(c, &form, maxEditorSize*3+4096); err != nil {
 		status, message := editorSubmissionError(err)
-		e.renderError(w, r, status, message)
+		e.renderError(c, status, message)
 		return
 	}
 	content := form.Content
 	if err := e.mutations.SaveText(rel, content, info.Mode().Perm()); err != nil {
 		status, message := interactionDetails(err, "Unable to save file")
-		e.renderError(w, r, status, message)
+		e.renderError(c, status, message)
 		return
 	}
-	http.Redirect(w, r, requestUIState(r).url(e.renderer.EditorURL(rel)+"?saved=1", false), http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, requestUIState(r).url(e.renderer.EditorURL(rel)+"?saved=1", false))
 }
 
-func (e *application) confirmationTarget(w http.ResponseWriter, r *http.Request, requested, action string) (string, bool) {
+func (e *application) confirmationTarget(c *gin.Context, requested, action string) (string, bool) {
 	target, err := e.filesystem.Resolve(requested)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", false
 	}
 	if target == e.filesystem.Path() {
-		e.renderError(w, r, http.StatusBadRequest, "Cannot "+action+" the root directory")
+		e.renderError(c, http.StatusBadRequest, "Cannot "+action+" the root directory")
 		return "", false
 	}
 	rel := e.filesystem.Relative(target)
 	info, err := e.filesystem.Lstat(rel)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		e.pathError(w, r, errForbidden)
+		e.pathError(c, errForbidden)
 		return "", false
 	}
 	return rel, true
 }
 
 func (e *application) confirmDeletePage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	rel, ok := e.confirmationTarget(w, r, routeParam(c, "path"), "delete")
+	rel, ok := e.confirmationTarget(c, routeParam(c, "path"), "delete")
 	if ok {
-		e.writePage(w, r, http.StatusOK, e.renderer.DeleteConfirmation(rel))
+		e.writePage(c, http.StatusOK, e.renderer.DeleteConfirmation(rel))
 	}
 }
 
@@ -741,31 +747,30 @@ func (e *application) confirmDeletePage(c *gin.Context) {
 // deleted, and symbolic links stay read-only entries like on the delete
 // page.
 func (e *application) renamePage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	rel, ok := e.confirmationTarget(w, r, routeParam(c, "path"), "rename")
+	rel, ok := e.confirmationTarget(c, routeParam(c, "path"), "rename")
 	if ok {
-		e.writePage(w, r, http.StatusOK, e.renderer.RenameConfirmation(rel))
+		e.writePage(c, http.StatusOK, e.renderer.RenameConfirmation(rel))
 	}
 }
 
-func (e *application) moveSource(w http.ResponseWriter, r *http.Request, requested string) (string, bool) {
+func (e *application) moveSource(c *gin.Context, requested string) (string, bool) {
 	target, err := e.filesystem.Resolve(requested)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", false
 	}
 	rel := e.filesystem.Relative(target)
 	if rel == "" {
-		e.renderError(w, r, http.StatusBadRequest, "The root directory cannot be moved")
+		e.renderError(c, http.StatusBadRequest, "The root directory cannot be moved")
 		return "", false
 	}
 	info, err := e.filesystem.Stat(rel)
 	if err != nil {
-		e.pathError(w, r, err)
+		e.pathError(c, err)
 		return "", false
 	}
 	if !info.Mode().IsRegular() {
-		e.renderError(w, r, http.StatusBadRequest, "Choose a regular file to move")
+		e.renderError(c, http.StatusBadRequest, "Choose a regular file to move")
 		return "", false
 	}
 	return rel, true
@@ -786,14 +791,14 @@ func (e *application) moveDirectoryChoices() ([]directoryChoice, error) {
 	return choices, nil
 }
 
-func (e *application) renderMoveForm(w http.ResponseWriter, r *http.Request, rel, mode, destination, returnPath, message string, status int) {
+func (e *application) renderMoveForm(c *gin.Context, rel, mode, destination, returnPath, message string, status int) {
 	directories, err := e.moveDirectoryChoices()
 	if err != nil {
-		e.renderError(w, r, http.StatusInternalServerError, "Unable to list destination folders")
+		e.renderError(c, http.StatusInternalServerError, "Unable to list destination folders")
 		return
 	}
 	data := e.renderer.MoveForm(rel, mode, destination, returnPath, directories, message)
-	e.writePage(w, r, status, data)
+	e.writePage(c, status, data)
 }
 
 func requestedMoveMode(requested string) (string, bool) {
@@ -804,19 +809,18 @@ func requestedMoveMode(requested string) (string, bool) {
 }
 
 func (e *application) movePage(c *gin.Context) {
-	w, r := c.Writer, c.Request
-	rel, ok := e.moveSource(w, r, routeParam(c, "path"))
+	rel, ok := e.moveSource(c, routeParam(c, "path"))
 	if !ok {
 		return
 	}
 	var query moveForm
 	if err := c.ShouldBindQuery(&query); err != nil {
-		e.renderError(w, r, http.StatusBadRequest, "Choose copy or cut")
+		e.renderError(c, http.StatusBadRequest, "Choose copy or cut")
 		return
 	}
 	mode, valid := requestedMoveMode(query.Mode)
 	if !valid {
-		e.renderError(w, r, http.StatusBadRequest, "Choose copy or cut")
+		e.renderError(c, http.StatusBadRequest, "Choose copy or cut")
 		return
 	}
 	parent := filepath.ToSlash(filepath.Dir(rel))
@@ -844,14 +848,14 @@ func (e *application) movePage(c *gin.Context) {
 			returnPath = resolved
 		}
 	}
-	e.renderMoveForm(w, r, rel, mode, destination, returnPath, message, status)
+	e.renderMoveForm(c, rel, mode, destination, returnPath, message, status)
 }
 
 func (e *application) submitMove(c *gin.Context) {
-	w, r := c.Writer, c.Request
+	r := c.Request
 	var form moveForm
 	if err := bindLimitedForm(c, &form, 1<<20); err != nil {
-		if rel, ok := e.moveSource(w, r, form.Source); ok {
+		if rel, ok := e.moveSource(c, form.Source); ok {
 			mode, _ := requestedMoveMode(form.Mode)
 			if mode == "" {
 				mode = "cut"
@@ -860,17 +864,17 @@ func (e *application) submitMove(c *gin.Context) {
 			if strings.Contains(strings.ToLower(err.Error()), "mode") {
 				message = "Choose copy or cut."
 			}
-			e.renderMoveForm(w, r, rel, mode, form.Destination, form.Return, message, http.StatusBadRequest)
+			e.renderMoveForm(c, rel, mode, form.Destination, form.Return, message, http.StatusBadRequest)
 		}
 		return
 	}
-	rel, ok := e.moveSource(w, r, form.Source)
+	rel, ok := e.moveSource(c, form.Source)
 	if !ok {
 		return
 	}
 	mode, valid := requestedMoveMode(form.Mode)
 	if !valid {
-		e.renderMoveForm(w, r, rel, "cut", form.Destination, form.Return, "Choose copy or cut.", http.StatusBadRequest)
+		e.renderMoveForm(c, rel, "cut", form.Destination, form.Return, "Choose copy or cut.", http.StatusBadRequest)
 		return
 	}
 	destination := form.Destination
@@ -885,18 +889,18 @@ func (e *application) submitMove(c *gin.Context) {
 	}
 	if _, _, err := e.filesystem.ResolveParent(destination); err != nil {
 		interaction := pathInteraction(err)
-		e.renderMoveForm(w, r, rel, mode, destination, returnPath, "Choose an available destination folder: "+interaction.message, interaction.status)
+		e.renderMoveForm(c, rel, mode, destination, returnPath, "Choose an available destination folder: "+interaction.message, interaction.status)
 		return
 	}
 	current, err := e.mutations.Paste(mode, rel, destination)
 	if err != nil {
 		var interaction *interactionError
 		if errors.As(err, &interaction) {
-			e.renderMoveForm(w, r, rel, mode, destination, returnPath, interaction.message, interaction.status)
+			e.renderMoveForm(c, rel, mode, destination, returnPath, interaction.message, interaction.status)
 			return
 		}
 		pathIssue := pathInteraction(err)
-		e.renderMoveForm(w, r, rel, mode, destination, returnPath, pathIssue.message, pathIssue.status)
+		e.renderMoveForm(c, rel, mode, destination, returnPath, pathIssue.message, pathIssue.status)
 		return
 	}
 	verb := "Moved"
@@ -910,5 +914,5 @@ func (e *application) submitMove(c *gin.Context) {
 	}
 	query := url.Values{"notice": {message}}
 	target = requestUIState(r).url(target+"?"+query.Encode(), false)
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	c.Redirect(http.StatusSeeOther, target)
 }

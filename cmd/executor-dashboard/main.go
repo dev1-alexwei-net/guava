@@ -129,7 +129,7 @@ func startupLandingHandler(next gin.HandlerFunc, accountFlow bool) gin.HandlerFu
 				if r.URL.RawQuery != "" {
 					location += "?" + r.URL.RawQuery
 				}
-				http.Redirect(c.Writer, r, location, http.StatusFound)
+				c.Redirect(http.StatusFound, location)
 				c.Abort()
 				return
 			}

@@ -161,7 +161,14 @@ Per-file outcomes, discovered/processed/queued counts, current file, and turn co
 - `Run` refreshes fileexplorer and discovers the current regular-file paths before selecting work, then refreshes again between file routines. New paths are merged into the pending set, which is sorted as a whole by SQLite binary path order; files created during a routine are placed correctly relative to all older pending paths. A path is processed at most once per run. Dashboard sessions persist the ordered, still-eligible queue after each refresh, before the next file is selected.
 - Queue and completion state are in memory and scoped to one `Run`. A later run starts fresh; failed runs stop at the first error, and restarting does not resume prior progress.
 - The executor owns and refreshes the `constants_fields` and `constants_values` tables at the start of each run. It leaves file-index rows and source files unchanged; the configured fileexplorer GET may refresh its own index as part of normal page behavior.
+
 - `Run` accepts a `context.Context`; cancellation and database, file, and HTTP errors stop the run and are returned to the caller.
+
+### Constants compatibility contract
+
+The SQLite constants interface is retained. Issues [#389](https://github.com/dev1-alexwei-net/guava/issues/389) and [#401](https://github.com/dev1-alexwei-net/guava/issues/401) require the `constants_fields` → `constants_values` interface for the suggested account-instructions value, and no maintainer decision authorizing its retirement is recorded in [#438](https://github.com/dev1-alexwei-net/guava/issues/438). Do not remove the tables, the startup recreation, or the read-only lookup on that basis.
+
+`conversations/constants.go` is the canonical source for built-in values. The executor seeds the suggested `instructions` row from that source; the dashboard reads the suggested value through `tasks.LookupConstant` for display and reset. The account's saved instructions and append-nearest preference remain editable per-account data in the session store and are the effective runtime settings. Other prompt/provider values continue to be served by `conversations.LookupConstant`; this SQLite interface does not replace them.
 
 ## Dynamic discovery interfaces
 

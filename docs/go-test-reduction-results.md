@@ -40,4 +40,4 @@ Run from the candidate worktree with Go 1.27.4:
 - `go test ./...` — passed for all packages.
 - `git diff --check` — passed.
 
-The #472 checks and line target pass on the #471 candidate head. Final merge to `main` remains dependent on PR #474 (#471) landing first, after which this report and the main-branch checks must be revalidated.
+The #472 checks and line target passed on the #471 candidate head. PRs [#473](https://github.com/dev1-alexwei-net/guava/pull/473), [#474](https://github.com/dev1-alexwei-net/guava/pull/474), and [#475](https://github.com/dev1-alexwei-net/guava/pull/475) were merged to `main` in dependency order. After PR #475, main was at `4cfa0b04a9bd7190cdf6b17a4e05b4cc5114be6b`; the CI workflow passed in run [46350141519](https://github.com/dev1-alexwei-net/guava/actions/runs/46350141519).

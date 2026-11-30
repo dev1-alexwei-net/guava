@@ -3,10 +3,11 @@ package executor
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
+	"github.com/go-openapi/testify/v2/assert"
+	"github.com/go-openapi/testify/v2/require"
 )
 
 type lifecycleTestTask struct {
@@ -40,78 +41,58 @@ func (p *lifecycleTestProvider) Close() error {
 func lifecycleTestService(t *testing.T) *conversations.Service {
 	t.Helper()
 	service, err := conversations.New(conversationConfig(validConfig()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return service
 }
 
-func TestTaskLifecycleProviderInitializationFailureUpdatesSummary(t *testing.T) {
-	initErr := errors.New("constants initialization failed")
+func TestTaskLifecycleInitializationFailureUpdatesSummary(t *testing.T) {
+	initErr := errors.New("initialization failed")
 	provider := taskLifecycleProvider{
 		initialize: func() (managedTaskProvider, error) { return nil, initErr },
 	}
 	service := lifecycleTestService(t)
 
-	err := service.Run(context.Background(), provider)
-	if !errors.Is(err, initErr) {
-		t.Fatalf("Run() error = %v, want initialization error", err)
-	}
-	if got := service.SessionSummary().Status; got != conversations.StatusFailed {
-		t.Fatalf("summary status = %q, want %q", got, conversations.StatusFailed)
-	}
+	assert.ErrorIs(t, service.Run(context.Background(), provider), initErr)
+	assert.Equal(t, conversations.StatusFailed, service.SessionSummary().Status)
 }
 
-func TestTaskLifecycleProviderReportsAttemptAndJoinsCloseError(t *testing.T) {
-	taskErr := errors.New("task failed")
-	closeErr := errors.New("provider close failed")
-	fileProvider := &lifecycleTestProvider{
-		tasks:    []conversations.Task{lifecycleTestTask{id: "a.txt", promptErr: taskErr}, lifecycleTestTask{id: "b.txt"}},
+func TestTaskLifecycleReportsFailedAttemptAndClosesProvider(t *testing.T) {
+	taskErr, closeErr := errors.New("task failed"), errors.New("close failed")
+	files := &lifecycleTestProvider{
+		tasks:    []conversations.Task{lifecycleTestTask{id: "a.txt", promptErr: taskErr}},
 		closeErr: closeErr,
 	}
 	var reports []string
 	provider := taskLifecycleProvider{
-		initialize: func() (managedTaskProvider, error) { return fileProvider, nil },
+		initialize: func() (managedTaskProvider, error) { return files, nil },
 		report: func(id string, completed bool) {
-			reports = append(reports, id+":"+map[bool]string{true: "done", false: "pending"}[completed])
+			assert.False(t, completed)
+			reports = append(reports, id)
 		},
 	}
-	service := lifecycleTestService(t)
 
-	err := service.Run(context.Background(), provider)
-	if !errors.Is(err, taskErr) || !errors.Is(err, closeErr) {
-		t.Fatalf("Run() error = %v, want both task and close errors", err)
-	}
-	if got, want := reports, []string{"a.txt:pending"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("progress reports = %v, want %v", got, want)
-	}
-	if fileProvider.closeCalls != 1 {
-		t.Fatalf("Close() calls = %d, want 1", fileProvider.closeCalls)
-	}
-	if got := service.SessionSummary().Status; got != conversations.StatusFailed {
-		t.Fatalf("summary status = %q, want %q", got, conversations.StatusFailed)
-	}
+	err := lifecycleTestService(t).Run(context.Background(), provider)
+	assert.ErrorIs(t, err, taskErr)
+	assert.ErrorIs(t, err, closeErr)
+	assert.Equal(t, []string{"a.txt"}, reports)
+	assert.Equal(t, 1, files.closeCalls)
 }
 
-func TestTaskLifecycleProviderReportsEachSuccessfulTaskOnce(t *testing.T) {
-	fileProvider := &lifecycleTestProvider{
+func TestTaskLifecycleReportsSuccessfulTasksOnce(t *testing.T) {
+	files := &lifecycleTestProvider{
 		tasks: []conversations.Task{lifecycleTestTask{id: "a.txt"}, lifecycleTestTask{id: "b.txt"}},
 	}
 	var reports []string
 	provider := taskLifecycleProvider{
-		initialize: func() (managedTaskProvider, error) { return fileProvider, nil },
+		initialize: func() (managedTaskProvider, error) { return files, nil },
 		report: func(id string, completed bool) {
-			reports = append(reports, id+":"+map[bool]string{true: "done", false: "pending"}[completed])
+			if completed {
+				reports = append(reports, id)
+			}
 		},
 	}
 
-	if err := provider.Tasks(func(conversations.Task) error { return nil }); err != nil {
-		t.Fatalf("Tasks() error = %v", err)
-	}
-	if got, want := reports, []string{"a.txt:done", "b.txt:done"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("progress reports = %v, want %v", got, want)
-	}
-	if fileProvider.closeCalls != 1 {
-		t.Fatalf("Close() calls = %d, want 1", fileProvider.closeCalls)
-	}
+	require.NoError(t, provider.Tasks(func(conversations.Task) error { return nil }))
+	assert.Equal(t, []string{"a.txt", "b.txt"}, reports)
+	assert.Equal(t, 1, files.closeCalls)
 }

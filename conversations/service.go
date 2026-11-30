@@ -48,7 +48,7 @@ func NewWithOptions(config Config, options Options) (*Service, error) {
 	}
 	tokens := options.TokenWaiter
 	if tokens == nil {
-		tokens = newConversationTokenBucket()
+		tokens = newConversationTokenWaiter()
 	}
 	return &Service{config: config, status: StatusIdle, conversationTokens: tokens, retryWait: options.RetryWait}, nil
 }

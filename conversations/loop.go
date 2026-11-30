@@ -32,7 +32,7 @@ func (s *Service) RunPrompt(ctx context.Context, taskID, initialInput string) er
 	if ctx == nil {
 		return errors.New("context is nil")
 	}
-	client := responsesClient{config: s.config, tokens: s.conversationTokenBucket()}
+	client := responsesClient{config: s.config, tokens: s.conversationTokenWaiter()}
 	input := initialInput
 	sessionKey := conversationSessionKey(s.config.AgentID, taskID)
 	previousResponseID := ""
@@ -96,11 +96,11 @@ func (s *Service) RunPrompt(ctx context.Context, taskID, initialInput string) er
 	}
 }
 
-func (s *Service) conversationTokenBucket() TokenWaiter {
+func (s *Service) conversationTokenWaiter() TokenWaiter {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.conversationTokens == nil {
-		s.conversationTokens = newConversationTokenBucket()
+		s.conversationTokens = newConversationTokenWaiter()
 	}
 	return s.conversationTokens
 }

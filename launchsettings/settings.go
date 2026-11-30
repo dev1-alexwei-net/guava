@@ -7,15 +7,15 @@ package launchsettings
 // snapshots intentionally remain outside this projection.
 type Settings struct {
 	// DatabasePath is the fileexplorer SQLite database containing the file index.
-	DatabasePath string
+	DatabasePath string `form:"database_path"`
 	// RootPath is the filesystem root corresponding to indexed paths.
-	RootPath string
+	RootPath string `form:"root_path"`
 	// Subdirectory optionally scopes a run beneath RootPath.
-	Subdirectory string
+	Subdirectory string `form:"subdirectory"`
 	// FileExplorerURL is the fileexplorer base URL used to refresh its index.
-	FileExplorerURL string
+	FileExplorerURL string `form:"fileexplorer_url"`
 	// GatewayURL is the OpenClaw Gateway base URL.
-	GatewayURL string
+	GatewayURL string `form:"gateway_url"`
 	// AgentID selects the OpenClaw agent receiving each request.
-	AgentID string
+	AgentID string `form:"agent_id"`
 }

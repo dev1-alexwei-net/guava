@@ -13,6 +13,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY executor/ ./executor/
 COPY conversations/ ./conversations/
+COPY dashboard/ ./dashboard/
 COPY tasks/ ./tasks/
 COPY internal/ ./internal/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/dev1-alexwei-net/guava/internal/version.SemVer=${VERSION}" -o /out/executor ./executor

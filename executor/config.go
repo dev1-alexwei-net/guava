@@ -14,40 +14,17 @@ import (
 	"strings"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
+	"github.com/dev1-alexwei-net/guava/launchsettings"
 )
 
 // Config describes the file source and OpenClaw Gateway used by an Executor.
 type Config struct {
-	// DatabasePath is the fileexplorer SQLite database containing the file index.
-	DatabasePath string
-
-	// RootPath is the filesystem root that corresponds to paths stored in the index.
-	RootPath string
-
-	// Subdirectory optionally scopes a run to the files under one folder
-	// inside RootPath. Paths are relative and slash-separated, matching the
-	// index; the match is by exact folder prefix, so a sibling folder that
-	// merely shares a name prefix is out of scope. Leave it empty to keep the
-	// whole-root behavior. Instruction resolution is unaffected and still
-	// sees the full index.
-	Subdirectory string
+	launchsettings.Settings
 
 	// InstructionsPath is intended as the fallback when the index has no
 	// ancestor instructions.md for a target file. Loading this fallback is
 	// tracked in #458.
 	InstructionsPath string
-
-	// GatewayURL is the OpenClaw Gateway base URL, without the /v1/responses path.
-	GatewayURL string
-
-	// FileExplorerURL is the fileexplorer base URL used to refresh the file
-	// index, without the internal refresh path. Use a hostname reachable from
-	// wherever the executor runs, such as the container name on a container
-	// network; the local default works on loopback.
-	FileExplorerURL string
-
-	// AgentID selects the OpenClaw agent that receives each request.
-	AgentID string
 
 	// AuthToken is an optional Gateway bearer token. Leave it empty when Gateway
 	// authentication is supplied by another transport, such as a trusted proxy.

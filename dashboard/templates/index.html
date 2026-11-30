@@ -9,199 +9,199 @@
   <link href="/static/bootstrap.min.css" rel="stylesheet">
 </head>
 <body class="bg-body-tertiary">
-  <nav class="navbar border-bottom bg-body">
-    <div class="container py-2 d-flex justify-content-between gap-3">
-      <span class="navbar-brand fw-semibold">Executor dashboard</span>
-      <div class="d-flex align-items-center gap-2">
-        <a class="btn btn-outline-primary btn-sm" href="/settings?theme={{.Theme}}">Account settings</a>
-        <form action="/dashboard/static" method="get">
-          <input type="hidden" name="refresh" value="{{.Refresh}}">
-          <button class="btn btn-outline-secondary btn-sm" type="submit" name="theme" value="{{.NextTheme}}">Switch to {{.NextTheme}} mode</button>
-        </form>
-      </div>
+<nav class="navbar border-bottom bg-body">
+  <div class="container py-2 d-flex justify-content-between gap-3">
+    <span class="navbar-brand fw-semibold">Executor dashboard</span>
+    <div class="d-flex align-items-center gap-2">
+      <a class="btn btn-outline-primary btn-sm" href="/settings?theme={{.Theme}}">Account settings</a>
+      <form action="/dashboard/static" method="get">
+        <input type="hidden" name="refresh" value="{{.Refresh}}">
+        <button class="btn btn-outline-secondary btn-sm" type="submit" name="theme" value="{{.NextTheme}}">Switch to {{.NextTheme}} mode</button>
+      </form>
     </div>
-  </nav>
+  </div>
+</nav>
 
-  <main class="container py-4 py-lg-5">
-    <header class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4">
-      <h1 class="h3 mb-0">Executor</h1>
-      <p class="mb-0">Status: <span class="badge text-bg-secondary">{{.Status}}</span></p>
-    </header>
+<main class="container py-4 py-lg-5">
+  <header class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4">
+    <h1 class="h3 mb-0">Executor</h1>
+    <p class="mb-0">Status: <span class="badge text-bg-secondary">{{.Status}}</span></p>
+  </header>
 
-    {{if .Error}}<div class="alert alert-danger" role="alert">{{.Error}}</div>{{end}}
-    {{if .Notice}}<div class="alert alert-success" role="status">{{.Notice}}</div>{{end}}
-    {{if .LastErr}}<div class="alert alert-danger" role="alert">Last error: {{.LastErr}}</div>{{end}}
+  {{if .Error}}<div class="alert alert-danger" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="alert alert-success" role="status">{{.Notice}}</div>{{end}}
+  {{if .LastErr}}<div class="alert alert-danger" role="alert">Last error: {{.LastErr}}</div>{{end}}
 
-    <section class="card shadow-sm mb-4" aria-labelledby="controls-heading">
-      <div class="card-body">
-        <h2 class="h5" id="controls-heading">Controls</h2>
-        <h3 class="h6" id="run-heading">Run</h3>
-        <div class="d-flex flex-column flex-md-row align-items-md-end gap-3 mb-4">
-          <div class="flex-grow-1">
-            <h4 class="h6 mt-0" id="fresh-session-heading">Start a fresh session</h4>
-            <form action="/start?refresh={{.Refresh}}&amp;theme={{.Theme}}" method="post" aria-labelledby="fresh-session-heading" class="mb-0">
-              <label class="form-label mb-1" for="subdirectory">Subdirectory</label>
-              <select class="form-select" id="subdirectory" name="subdirectory">
-                <option value="" selected>All files (root)</option>
-                {{range .Subdirectories}}
-                <option value="{{.}}">{{.}}</option>
-                {{end}}
-              </select>
-              {{if .SubdirectoryHint}}<p class="text-body-secondary small mt-1 mb-2">{{.SubdirectoryHint}}</p>{{else}}<p class="text-body-secondary small mt-1 mb-2">Limits this fresh run to the selected subdirectory; the root option processes all files.</p>{{end}}
-              <button class="btn btn-primary" type="submit" {{if .Busy}}disabled{{end}}>Start fresh session</button>
-            </form>
-          </div>
-          <form action="/stop?refresh={{.Refresh}}&amp;theme={{.Theme}}" method="post" class="mb-0">
-            <button class="btn btn-outline-danger" type="submit" {{if not .Running}}disabled{{end}}>Stop executor</button>
+  <section class="card shadow-sm mb-4" aria-labelledby="controls-heading">
+    <div class="card-body">
+      <h2 class="h5" id="controls-heading">Controls</h2>
+      <h3 class="h6" id="run-heading">Run</h3>
+      <div class="d-flex flex-column flex-md-row align-items-md-end gap-3 mb-4">
+        <div class="flex-grow-1">
+          <h4 class="h6 mt-0" id="fresh-session-heading">Start a fresh session</h4>
+          <form action="/start?refresh={{.Refresh}}&amp;theme={{.Theme}}" method="post" aria-labelledby="fresh-session-heading" class="mb-0">
+            <label class="form-label mb-1" for="subdirectory">Subdirectory</label>
+            <select class="form-select" id="subdirectory" name="subdirectory">
+              <option value="" selected>All files (root)</option>
+              {{range .Subdirectories}}
+              <option value="{{.}}">{{.}}</option>
+              {{end}}
+            </select>
+            {{if .SubdirectoryHint}}<p class="text-body-secondary small mt-1 mb-2">{{.SubdirectoryHint}}</p>{{else}}<p class="text-body-secondary small mt-1 mb-2">Limits this fresh run to the selected subdirectory; the root option processes all files.</p>{{end}}
+            <button class="btn btn-primary" type="submit" {{if .Busy}}disabled{{end}}>Start fresh session</button>
           </form>
         </div>
+        <form action="/stop?refresh={{.Refresh}}&amp;theme={{.Theme}}" method="post" class="mb-0">
+          <button class="btn btn-outline-danger" type="submit" {{if not .Running}}disabled{{end}}>Stop executor</button>
+        </form>
+      </div>
 
-        <h3 class="h6" id="resume-heading">Resume a saved session</h3>
-        {{if .SavedSessionsHint}}<div class="alert alert-warning" role="status">{{.SavedSessionsHint}}</div>{{else if not .SavedSessions}}<p class="text-body-secondary small mb-3">No saved sessions yet.</p>{{end}}
-        <div class="row g-3 mb-3">
-          {{range .SavedSessions}}
-          <div class="col-12 col-md-6">
-            <div class="card h-100">
-              <div class="card-body">
+      <h3 class="h6" id="resume-heading">Resume a saved session</h3>
+      {{if .SavedSessionsHint}}<div class="alert alert-warning" role="status">{{.SavedSessionsHint}}</div>{{else if not .SavedSessions}}<p class="text-body-secondary small mb-3">No saved sessions yet.</p>{{end}}
+      <div class="row g-3 mb-3">
+        {{range .SavedSessions}}
+        <div class="col-12 col-md-6">
+          <div class="card h-100">
+            <div class="card-body">
                 <span class="d-flex flex-wrap align-items-center gap-2">
                   <span class="fw-semibold text-break">{{.AgentID}}</span>
                   <span class="badge {{.StatusClass}}">{{.Status}}</span>
                 </span>
-                <span class="d-block small">{{if .Subdirectory}}/{{.Subdirectory}}{{else}}All files (root){{end}}</span>
-                <span class="d-block text-body-secondary small">Updated {{.UpdatedAt}}</span>
-                <span class="d-block text-body-secondary small font-monospace">{{.ID}}</span>
-                {{if or $.Busy (not .CanResume)}}<p class="text-body-secondary small">This session cannot be resumed right now.</p>{{end}}
-                <form action="/start?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
-                  <input type="hidden" name="session_id" value="{{.ID}}">
-                  <button class="btn btn-outline-primary" type="submit" {{if or $.Busy (not .CanResume)}}disabled{{end}}>Resume</button>
-                </form>
-              </div>
-              {{if .CanDelete}}
-              <div class="card-body pt-0">
-                {{if eq .ID $.ArmedDeleteID}}
-                <p class="small text-body-secondary mb-2">This permanently deletes the saved history for this session.</p>
-                <form class="d-flex flex-wrap align-items-center gap-2" action="/internal/sessions/delete?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
-                  <input type="hidden" name="session_id" value="{{.ID}}">
-                  <input type="hidden" name="confirm" value="yes">
-                  <button class="btn btn-danger btn-sm" type="submit">Confirm permanent deletion</button>
-                  <a class="btn btn-outline-secondary btn-sm" href="/dashboard/static?refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Cancel</a>
-                </form>
-                {{else}}
-                <a class="btn btn-outline-danger btn-sm" href="/dashboard/static?arming={{.ID}}&amp;refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Delete saved session</a>
-                {{end}}
-              </div>
+              <span class="d-block small">{{if .Subdirectory}}/{{.Subdirectory}}{{else}}All files (root){{end}}</span>
+              <span class="d-block text-body-secondary small">Updated {{.UpdatedAt}}</span>
+              <span class="d-block text-body-secondary small font-monospace">{{.ID}}</span>
+              {{if or $.Busy (not .CanResume)}}<p class="text-body-secondary small">This session cannot be resumed right now.</p>{{end}}
+              <form action="/start?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
+                <input type="hidden" name="session_id" value="{{.ID}}">
+                <button class="btn btn-outline-primary" type="submit" {{if or $.Busy (not .CanResume)}}disabled{{end}}>Resume</button>
+              </form>
+            </div>
+            {{if .CanDelete}}
+            <div class="card-body pt-0">
+              {{if eq .ID $.ArmedDeleteID}}
+              <p class="small text-body-secondary mb-2">This permanently deletes the saved history for this session.</p>
+              <form class="d-flex flex-wrap align-items-center gap-2" action="/sessions/delete?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
+                <input type="hidden" name="session_id" value="{{.ID}}">
+                <input type="hidden" name="confirm" value="yes">
+                <button class="btn btn-danger btn-sm" type="submit">Confirm permanent deletion</button>
+                <a class="btn btn-outline-secondary btn-sm" href="/dashboard/static?refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Cancel</a>
+              </form>
               {{else}}
-              <p class="card-body pt-0 small text-body-secondary mb-0">Active sessions cannot be deleted.</p>
+              <a class="btn btn-outline-danger btn-sm" href="/dashboard/static?arming={{.ID}}&amp;refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Delete saved session</a>
               {{end}}
             </div>
+            {{else}}
+            <p class="card-body pt-0 small text-body-secondary mb-0">Active sessions cannot be deleted.</p>
+            {{end}}
           </div>
-          {{end}}
         </div>
-        <form action="/dashboard/static" method="get" aria-labelledby="refresh-heading">
-          <input type="hidden" name="theme" value="{{.Theme}}">
-          <h3 class="h6" id="refresh-heading">Refresh page</h3>
-          <div class="btn-group flex-wrap" role="group" aria-labelledby="refresh-heading">
-            <button class="btn btn-sm {{if eq .Refresh 0}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="0" aria-pressed="{{if eq .Refresh 0}}true{{else}}false{{end}}">Off</button>
-            <button class="btn btn-sm {{if eq .Refresh 2}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="2" aria-pressed="{{if eq .Refresh 2}}true{{else}}false{{end}}">Every 2 seconds</button>
-            <button class="btn btn-sm {{if eq .Refresh 5}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="5" aria-pressed="{{if eq .Refresh 5}}true{{else}}false{{end}}">Every 5 seconds</button>
-            <button class="btn btn-sm {{if eq .Refresh 10}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="10" aria-pressed="{{if eq .Refresh 10}}true{{else}}false{{end}}">Every 10 seconds</button>
-            <button class="btn btn-sm {{if eq .Refresh 30}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="30" aria-pressed="{{if eq .Refresh 30}}true{{else}}false{{end}}">Every 30 seconds</button>
-          </div>
-        </form>
+        {{end}}
       </div>
-    </section>
+      <form action="/dashboard/static" method="get" aria-labelledby="refresh-heading">
+        <input type="hidden" name="theme" value="{{.Theme}}">
+        <h3 class="h6" id="refresh-heading">Refresh page</h3>
+        <div class="btn-group flex-wrap" role="group" aria-labelledby="refresh-heading">
+          <button class="btn btn-sm {{if eq .Refresh 0}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="0" aria-pressed="{{if eq .Refresh 0}}true{{else}}false{{end}}">Off</button>
+          <button class="btn btn-sm {{if eq .Refresh 2}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="2" aria-pressed="{{if eq .Refresh 2}}true{{else}}false{{end}}">Every 2 seconds</button>
+          <button class="btn btn-sm {{if eq .Refresh 5}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="5" aria-pressed="{{if eq .Refresh 5}}true{{else}}false{{end}}">Every 5 seconds</button>
+          <button class="btn btn-sm {{if eq .Refresh 10}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="10" aria-pressed="{{if eq .Refresh 10}}true{{else}}false{{end}}">Every 10 seconds</button>
+          <button class="btn btn-sm {{if eq .Refresh 30}}btn-primary{{else}}btn-outline-primary{{end}}" type="submit" name="refresh" value="30" aria-pressed="{{if eq .Refresh 30}}true{{else}}false{{end}}">Every 30 seconds</button>
+        </div>
+      </form>
+    </div>
+  </section>
 
-    <section class="card shadow-sm mb-4" aria-labelledby="session-heading">
-      <div class="card-header bg-body">
-        <h2 class="h5 mb-0" id="session-heading">Session summary</h2>
-      </div>
-      <div class="card-body">
-        {{if .HasSession}}
+  <section class="card shadow-sm mb-4" aria-labelledby="session-heading">
+    <div class="card-header bg-body">
+      <h2 class="h5 mb-0" id="session-heading">Session summary</h2>
+    </div>
+    <div class="card-body">
+      {{if .HasSession}}
+      <ul class="list-group list-group-flush">
+        <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Agent ID: {{.AgentID}}">
+          <span class="text-body-secondary">Agent ID</span>
+          <span class="text-break">{{.AgentID}}</span>
+        </li>
+        <li class="list-group-item" aria-label="CLI args: {{.CLIArgs}}">
+          <span class="text-body-secondary d-block">CLI args</span>
+          <span class="font-monospace text-break">{{.CLIArgs}}</span>
+        </li>
+        <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Subdirectory: {{if .Subdirectory}}{{.Subdirectory}}{{else}}All files (root){{end}}">
+          <span class="text-body-secondary">Subdirectory</span>
+          <span class="text-break">{{if .Subdirectory}}{{.Subdirectory}}{{else}}All files (root){{end}}</span>
+        </li>
+        <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Status: {{.Status}}">
+          <span class="text-body-secondary">Status</span>
+          <span>{{.Status}}</span>
+        </li>
+        <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Started: {{.StartedFormatted}}">
+          <span class="text-body-secondary">Started</span>
+          <span>{{.StartedFormatted}}</span>
+        </li>
+        <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Duration: {{.Duration}}">
+          <span class="text-body-secondary">Duration</span>
+          <span>{{.Duration}}</span>
+        </li>
+      </ul>
+      {{else}}
+      <p class="mb-0 text-body-secondary">No session yet</p>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="card shadow-sm mb-4" aria-labelledby="pending-heading">
+    <div class="card-header bg-body d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1">
+      <h2 class="h5 mb-0" id="pending-heading">Pending files</h2>
+      {{if .PendingFiles}}<span class="badge text-bg-warning">{{len .PendingFiles}} unfinished</span>{{end}}
+    </div>
+    <div class="card-body">
+      {{if .HasSession}}
+      {{if .PendingFiles}}
+      <p class="text-body-secondary small">
+        Files this session has not completed yet. Carried over files were unfinished before the latest run;
+        newly discovered files were found in the current file list.
+      </p>
+      <details class="border rounded" open>
+        <summary class="d-flex justify-content-between align-items-center px-3 py-2 fw-semibold">
+          <span>Show the {{len .PendingFiles}} pending file{{if ne (len .PendingFiles) 1}}s{{end}}</span>
+          <span class="text-body-secondary small">Click to collapse</span>
+        </summary>
         <ul class="list-group list-group-flush">
-          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Agent ID: {{.AgentID}}">
-            <span class="text-body-secondary">Agent ID</span>
-            <span class="text-break">{{.AgentID}}</span>
+          {{range .PendingFiles}}
+          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Pending file {{.Path}}">
+            <span class="font-monospace text-break">{{.Path}}</span>
+            <span class="badge {{if .Carried}}text-bg-secondary{{else}}text-bg-info{{end}}">{{if .Carried}}Carried over{{else}}Newly discovered{{end}}</span>
           </li>
-          <li class="list-group-item" aria-label="CLI args: {{.CLIArgs}}">
-            <span class="text-body-secondary d-block">CLI args</span>
-            <span class="font-monospace text-break">{{.CLIArgs}}</span>
-          </li>
-          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Subdirectory: {{if .Subdirectory}}{{.Subdirectory}}{{else}}All files (root){{end}}">
-            <span class="text-body-secondary">Subdirectory</span>
-            <span class="text-break">{{if .Subdirectory}}{{.Subdirectory}}{{else}}All files (root){{end}}</span>
-          </li>
-          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Status: {{.Status}}">
-            <span class="text-body-secondary">Status</span>
-            <span>{{.Status}}</span>
-          </li>
-          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Started: {{.StartedFormatted}}">
-            <span class="text-body-secondary">Started</span>
-            <span>{{.StartedFormatted}}</span>
-          </li>
-          <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Duration: {{.Duration}}">
-            <span class="text-body-secondary">Duration</span>
-            <span>{{.Duration}}</span>
-          </li>
-        </ul>
-        {{else}}
-        <p class="mb-0 text-body-secondary">No session yet</p>
-        {{end}}
-      </div>
-    </section>
-
-    <section class="card shadow-sm mb-4" aria-labelledby="pending-heading">
-      <div class="card-header bg-body d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1">
-        <h2 class="h5 mb-0" id="pending-heading">Pending files</h2>
-        {{if .PendingFiles}}<span class="badge text-bg-warning">{{len .PendingFiles}} unfinished</span>{{end}}
-      </div>
-      <div class="card-body">
-        {{if .HasSession}}
-          {{if .PendingFiles}}
-          <p class="text-body-secondary small">
-            Files this session has not completed yet. Carried over files were unfinished before the latest run;
-            newly discovered files were found in the current file list.
-          </p>
-          <details class="border rounded" open>
-            <summary class="d-flex justify-content-between align-items-center px-3 py-2 fw-semibold">
-              <span>Show the {{len .PendingFiles}} pending file{{if ne (len .PendingFiles) 1}}s{{end}}</span>
-              <span class="text-body-secondary small">Click to collapse</span>
-            </summary>
-            <ul class="list-group list-group-flush">
-              {{range .PendingFiles}}
-              <li class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1" aria-label="Pending file {{.Path}}">
-                <span class="font-monospace text-break">{{.Path}}</span>
-                <span class="badge {{if .Carried}}text-bg-secondary{{else}}text-bg-info{{end}}">{{if .Carried}}Carried over{{else}}Newly discovered{{end}}</span>
-              </li>
-              {{end}}
-            </ul>
-          </details>
-          {{else}}
-          <p class="mb-0 text-body-secondary">No pending files</p>
           {{end}}
-        {{else}}
-        <p class="mb-0 text-body-secondary">No session yet</p>
-        {{end}}
-      </div>
-    </section>
+        </ul>
+      </details>
+      {{else}}
+      <p class="mb-0 text-body-secondary">No pending files</p>
+      {{end}}
+      {{else}}
+      <p class="mb-0 text-body-secondary">No session yet</p>
+      {{end}}
+    </div>
+  </section>
 
-    <section class="card shadow-sm" aria-labelledby="logs-heading">
-      <div class="card-header bg-body d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1">
-        <h2 class="h5 mb-0" id="logs-heading">Logs</h2>
-        <small class="text-body-secondary">Recent 64 KiB</small>
-      </div>
-      <div class="card-body">
-        <textarea id="executor-logs" class="form-control font-monospace" aria-label="Executor logs" rows="24" readonly>{{.Logs}}</textarea>
-      </div>
-    </section>
-  </main>
+  <section class="card shadow-sm" aria-labelledby="logs-heading">
+    <div class="card-header bg-body d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-1">
+      <h2 class="h5 mb-0" id="logs-heading">Logs</h2>
+      <small class="text-body-secondary">Recent 64 KiB</small>
+    </div>
+    <div class="card-body">
+      <textarea id="executor-logs" class="form-control font-monospace" aria-label="Executor logs" rows="24" readonly>{{.Logs}}</textarea>
+    </div>
+  </section>
+</main>
 
-  <footer class="container py-3">
-    <p class="mb-0 text-body-secondary small font-monospace text-center">{{.Version}}</p>
-  </footer>
-  <script>
-    const logs = document.getElementById("executor-logs");
-    logs.scrollTop = logs.scrollHeight;
-  </script>
+<footer class="container py-3">
+  <p class="mb-0 text-body-secondary small font-monospace text-center">{{.Version}}</p>
+</footer>
+<script>
+  const logs = document.getElementById("executor-logs");
+  logs.scrollTop = logs.scrollHeight;
+</script>
 </body>
 </html>
 {{- end}}

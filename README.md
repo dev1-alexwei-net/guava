@@ -41,7 +41,7 @@ docker run --rm -p 8080:8080 \
   -root /files -db /data/fileexplorer.sqlite
 ```
 
-The executor image contains both the `executor` CLI (the default entrypoint) and `executor-dashboard`. The CLI reads the fileexplorer database and files, then contacts a reachable OpenClaw Gateway:
+The executor image contains both the `executor` CLI (the default entrypoint) and `dashboard`. The CLI reads the fileexplorer database and files, then contacts a reachable OpenClaw Gateway:
 
 ```sh
 docker run --rm \
@@ -66,7 +66,7 @@ docker run --rm -p 8081:8081 \
   -v "$PWD/files:/files:ro" \
   -v "$PWD/instructions.md:/app/instructions.md:ro" \
   -e OPENCLAW_AUTH_TOKEN \
-  --entrypoint /usr/local/bin/executor-dashboard \
+  --entrypoint /usr/local/bin/dashboard \
   ghcr.io/dev1-alexwei-net/guava/executor:latest \
   -addr 0.0.0.0:8081 -database /data/fileexplorer.sqlite \
   -session-store /data/task-sessions.sqlite \

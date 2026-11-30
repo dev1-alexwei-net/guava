@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/dev1-alexwei-net/guava/executor"
-	"github.com/dev1-alexwei-net/guava/sessions"
+	"github.com/dev1-alexwei-net/guava/internal/sessions"
 	"github.com/dev1-alexwei-net/guava/tasks"
 )
 

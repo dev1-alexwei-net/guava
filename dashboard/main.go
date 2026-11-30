@@ -1,4 +1,4 @@
-// Command executor-dashboard serves a small web interface for controlling executor runs.
+// Command dashboard serves a small web interface for controlling executor runs.
 package main
 
 import (
@@ -18,8 +18,8 @@ import (
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 	"github.com/dev1-alexwei-net/guava/executor"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
-	"github.com/dev1-alexwei-net/guava/sessions"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
+	"github.com/dev1-alexwei-net/guava/internal/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,7 +30,7 @@ func main() {
 }
 
 func run() error {
-	flags := flag.NewFlagSet("executor-dashboard", flag.ContinueOnError)
+	flags := flag.NewFlagSet("dashboard", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	defaults := sessions.DefaultAccountSettings()
 	host := flags.String("host", envOrDefault("HOST", defaults.Host), "bind host; defaults to $HOST or 127.0.0.1")

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
 )
 
 func validConfig() Config {
@@ -27,7 +27,7 @@ func TestLaunchSettingsProjectionPreservesRuntimeConfig(t *testing.T) {
 	config.AuthToken = "runtime-secret"
 	config.HTTPClient = client
 	config.Logger = logger
-	config.CLIArgs = "executor-dashboard -agent-id before"
+	config.CLIArgs = "dashboard -agent-id before"
 	config.CompletedPaths = []string{"done.txt"}
 	config.InitialPending = []string{"pending.txt"}
 	config.OnFileProgress = func(string, bool) { progressCalled = true }

@@ -12,11 +12,11 @@
           }
         }
       ],
-      "destination": "/api/executor"
+      "destination": "/cmd/executor"
     },
     {
       "source": "/(.*)",
-      "destination": "/api/fileexplorer"
+      "destination": "/cmd/fileexplorer"
     }
   ]
 }

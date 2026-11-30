@@ -1,4 +1,4 @@
-package main
+package executor
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
-	"github.com/dev1-alexwei-net/guava/executor"
 	"github.com/dev1-alexwei-net/guava/launchsettings"
 )
 
@@ -53,12 +52,12 @@ func run() error {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
 	}
-	parsedLogLevel, err := executor.ParseLogLevel(*logLevel)
+	parsedLogLevel, err := ParseLogLevel(*logLevel)
 	if err != nil {
 		return err
 	}
 
-	runner, err := executor.New(executor.Config{
+	runner, err := New(Config{
 		Settings: launchsettings.Settings{
 			DatabasePath: *databasePath, RootPath: *rootPath, Subdirectory: *subdirectory,
 			GatewayURL: *gatewayURL, FileExplorerURL: *fileExplorerURL, AgentID: *agentID,
@@ -83,11 +82,11 @@ func run() error {
 }
 
 func parseLogLevel(value string) (slog.Level, error) {
-	return executor.ParseLogLevel(value)
+	return ParseLogLevel(value)
 }
 
 func newLogger(output io.Writer, level slog.Level) *slog.Logger {
-	return executor.NewTextLogger(output, level)
+	return NewTextLogger(output, level)
 }
 
 func newGatewayHTTPClient(verifyTLS bool) *http.Client {

@@ -15,7 +15,6 @@ COPY executor/ ./executor/
 COPY conversations/ ./conversations/
 COPY tasks/ ./tasks/
 COPY sessions/ ./sessions/
-COPY cmd/executor/ ./cmd/executor/
 COPY cmd/executor-dashboard/ ./cmd/executor-dashboard/
 COPY internal/ ./internal/
 COPY launchsettings/ ./launchsettings/

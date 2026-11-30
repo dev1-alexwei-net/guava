@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-openapi/testify/v2/assert"
 )
 
 func TestSecurityHeaders(t *testing.T) {
@@ -16,8 +17,5 @@ func TestSecurityHeaders(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
-
-	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
-	}
+	assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
 }

@@ -21,9 +21,8 @@ import (
 type Config struct {
 	launchsettings.Settings
 
-	// InstructionsPath is intended as the fallback when the index has no
-	// ancestor instructions.md for a target file. Loading this fallback is
-	// tracked in #458.
+	// InstructionsPath is the fallback instructions file used when the index has no
+	// ancestor instructions.md for a target file.
 	InstructionsPath string
 
 	// AuthToken is an optional Gateway bearer token. Leave it empty when Gateway

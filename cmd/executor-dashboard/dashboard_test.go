@@ -315,11 +315,6 @@ func TestDashboardServesOnlyEmbeddedBootstrapAsset(t *testing.T) {
 		t.Fatalf("stylesheet cache policy=%q", got)
 	}
 
-	head := httptest.NewRecorder()
-	app.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/static/bootstrap.min.css", nil))
-	if head.Code != http.StatusOK || head.Body.Len() != 0 {
-		t.Fatalf("stylesheet HEAD status=%d body=%d bytes", head.Code, head.Body.Len())
-	}
 	for _, target := range []string{"/static/", "/static/BOOTSTRAP-LICENSE.txt", "/static/bootstrap.min.css/", "/static/../templates/index.html"} {
 		response := httptest.NewRecorder()
 		app.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))

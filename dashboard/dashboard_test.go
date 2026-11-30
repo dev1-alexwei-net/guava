@@ -50,6 +50,15 @@ func newApp(t *testing.T, config executor.Config, storePath string) *dashboard {
 	return app
 }
 
+func newRefreshServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
 func postForm(t *testing.T, app *dashboard, path string, values url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
@@ -77,7 +86,10 @@ func waitForStatus(t *testing.T, controller *executorController, want string) ex
 func TestDashboardStartProcessesAnEmptyManifest(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "files.sqlite")
 	createManifestFixture(t, databasePath)
-	app := newApp(t, testConfig(t, databasePath), "")
+	server := newRefreshServer(t)
+	config := testConfig(t, databasePath)
+	config.FileExplorerURL, config.HTTPClient = server.URL, server.Client()
+	app := newApp(t, config, "")
 
 	response := postForm(t, app, "/start", url.Values{})
 	require.Equal(t, http.StatusSeeOther, response.Code)
@@ -102,7 +114,10 @@ func TestResumeUsesSavedConfigurationAfterDashboardRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	app := newApp(t, testConfig(t, filepath.Join(dir, "wrong-files.sqlite")), storePath)
+	server := newRefreshServer(t)
+	config := testConfig(t, filepath.Join(dir, "wrong-files.sqlite"))
+	config.FileExplorerURL, config.HTTPClient = server.URL, server.Client()
+	app := newApp(t, config, storePath)
 	response := postForm(t, app, "/start", url.Values{"session_id": {saved.ID}})
 	require.Equal(t, http.StatusSeeOther, response.Code)
 	assert.NotContains(t, response.Header().Get("Location"), "error=")

@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"

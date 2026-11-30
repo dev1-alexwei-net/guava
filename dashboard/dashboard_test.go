@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"github.com/dev1-alexwei-net/guava/executor"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
-	"github.com/dev1-alexwei-net/guava/sessions"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
+	sessions2 "github.com/dev1-alexwei-net/guava/internal/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -45,7 +45,7 @@ func testConfig(t *testing.T, databasePath string) executor.Config {
 func newTestController(t *testing.T, databasePath string) *executorController {
 	t.Helper()
 	config := testConfig(t, databasePath)
-	store, err := sessions.OpenStore(filepath.Join(t.TempDir(), "task-sessions.sqlite"))
+	store, err := sessions2.OpenStore(filepath.Join(t.TempDir(), "task-sessions.sqlite"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
@@ -418,7 +418,7 @@ func waitForControllerStatus(t *testing.T, controller *executorController, want 
 func TestShowRendersPendingFilesView(t *testing.T) {
 	cases := []struct {
 		name    string
-		entries []sessions.PendingEntry
+		entries []sessions2.PendingEntry
 		want    []string
 		unwant  []string
 	}{
@@ -429,7 +429,7 @@ func TestShowRendersPendingFilesView(t *testing.T) {
 		},
 		{
 			name: "partial pending set",
-			entries: []sessions.PendingEntry{
+			entries: []sessions2.PendingEntry{
 				{Path: "carried/report.txt", Carried: true},
 				{Path: "fresh/data.txt"},
 			},
@@ -442,7 +442,7 @@ func TestShowRendersPendingFilesView(t *testing.T) {
 		},
 		{
 			name: "full pending set",
-			entries: []sessions.PendingEntry{
+			entries: []sessions2.PendingEntry{
 				{Path: "carried/report.txt", Carried: true},
 				{Path: "fresh/data.txt"},
 				{Path: "fresh/notes.txt"},
@@ -505,13 +505,13 @@ func TestResumeFailedSessionAfterDashboardRestartUsesSavedConfiguration(t *testi
 		t.Fatalf("create saved root: %v", err)
 	}
 	storePath := filepath.Join(dir, "task-sessions.sqlite")
-	store, err := sessions.OpenStore(storePath)
+	store, err := sessions2.OpenStore(storePath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	saved, err := store.Create(context.Background(), sessions.Record{
+	saved, err := store.Create(context.Background(), sessions2.Record{
 		AgentID: "saved-agent", RootDirectory: savedRoot, Subdirectory: "docs",
-		DatabaseFile: savedDatabase, Status: sessions.StatusFailed,
+		DatabaseFile: savedDatabase, Status: sessions2.StatusFailed,
 		LastError: "gateway unavailable", FinishedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -554,7 +554,7 @@ func TestResumeFailedSessionAfterDashboardRestartUsesSavedConfiguration(t *testi
 	if err != nil {
 		t.Fatalf("Get resumed record: %v", err)
 	}
-	if persisted.Status != sessions.StatusEnded || persisted.AgentID != "saved-agent" ||
+	if persisted.Status != sessions2.StatusEnded || persisted.AgentID != "saved-agent" ||
 		persisted.RootDirectory != savedRoot || persisted.Subdirectory != "docs" || persisted.DatabaseFile != savedDatabase {
 		t.Errorf("persisted resumed session = %+v, want ended record with original configuration", persisted)
 	}
@@ -569,13 +569,13 @@ func TestResumeIgnoresFormSubdirectory(t *testing.T) {
 		t.Fatalf("create saved root: %v", err)
 	}
 	storePath := filepath.Join(dir, "task-sessions.sqlite")
-	store, err := sessions.OpenStore(storePath)
+	store, err := sessions2.OpenStore(storePath)
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
-	saved, err := store.Create(context.Background(), sessions.Record{
+	saved, err := store.Create(context.Background(), sessions2.Record{
 		AgentID: "saved-agent", RootDirectory: savedRoot, Subdirectory: "docs",
-		DatabaseFile: savedDatabase, Status: sessions.StatusFailed,
+		DatabaseFile: savedDatabase, Status: sessions2.StatusFailed,
 		LastError: "gateway unavailable", FinishedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -814,9 +814,9 @@ func TestShowRendersSubdirectoryControlOnlyForFreshSession(t *testing.T) {
 	}
 	t.Cleanup(app.Close)
 
-	for _, record := range []sessions.Record{
-		{ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", Subdirectory: "docs", DatabaseFile: "/saved/index.sqlite", Status: sessions.StatusPaused},
-		{ID: "active-session", AgentID: "agent-active", RootDirectory: "/active/files", DatabaseFile: "/active/index.sqlite", Status: sessions.StatusActive},
+	for _, record := range []sessions2.Record{
+		{ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", Subdirectory: "docs", DatabaseFile: "/saved/index.sqlite", Status: sessions2.StatusPaused},
+		{ID: "active-session", AgentID: "agent-active", RootDirectory: "/active/files", DatabaseFile: "/active/index.sqlite", Status: sessions2.StatusActive},
 	} {
 		if _, err := app.store.Create(context.Background(), record); err != nil {
 			t.Fatalf("Create saved session %q: %v", record.ID, err)
@@ -904,9 +904,9 @@ func TestShowArmsTwoStepDeleteForSavedSession(t *testing.T) {
 	}
 	t.Cleanup(app.Close)
 
-	for _, record := range []sessions.Record{
-		{ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", DatabaseFile: "/saved/index.sqlite", Status: sessions.StatusPaused},
-		{ID: "active-session", AgentID: "agent-active", RootDirectory: "/active/files", DatabaseFile: "/active/index.sqlite", Status: sessions.StatusActive},
+	for _, record := range []sessions2.Record{
+		{ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", DatabaseFile: "/saved/index.sqlite", Status: sessions2.StatusPaused},
+		{ID: "active-session", AgentID: "agent-active", RootDirectory: "/active/files", DatabaseFile: "/active/index.sqlite", Status: sessions2.StatusActive},
 	} {
 		if _, err := app.store.Create(context.Background(), record); err != nil {
 			t.Fatalf("Create saved session %q: %v", record.ID, err)
@@ -982,9 +982,9 @@ func TestDeleteSessionRequiresConfirmationAndRemovesHistory(t *testing.T) {
 	}
 	t.Cleanup(app.Close)
 
-	saved, err := app.store.Create(context.Background(), sessions.Record{
+	saved, err := app.store.Create(context.Background(), sessions2.Record{
 		ID: "delete-me", AgentID: "saved-agent", RootDirectory: "/saved/root",
-		DatabaseFile: "/saved/index.sqlite", Status: sessions.StatusPaused,
+		DatabaseFile: "/saved/index.sqlite", Status: sessions2.StatusPaused,
 	})
 	if err != nil {
 		t.Fatalf("Create saved session: %v", err)
@@ -1011,9 +1011,9 @@ func TestDeleteSessionRequiresConfirmationAndRemovesHistory(t *testing.T) {
 		t.Errorf("missing-ID delete error = %q, want ID validation", got)
 	}
 
-	active, err := app.store.Create(context.Background(), sessions.Record{
+	active, err := app.store.Create(context.Background(), sessions2.Record{
 		ID: "active-session", AgentID: "active-agent", RootDirectory: "/active/root",
-		DatabaseFile: "/active/index.sqlite", Status: sessions.StatusActive,
+		DatabaseFile: "/active/index.sqlite", Status: sessions2.StatusActive,
 	})
 	if err != nil {
 		t.Fatalf("Create active session: %v", err)
@@ -1038,7 +1038,7 @@ func TestDeleteSessionRequiresConfirmationAndRemovesHistory(t *testing.T) {
 	if response.Code != http.StatusSeeOther || !strings.Contains(response.Header().Get("Location"), "notice=session_deleted") {
 		t.Fatalf("confirmed delete response = %d %q, want successful redirect", response.Code, response.Header().Get("Location"))
 	}
-	if _, err := app.store.Get(context.Background(), saved.ID); !errors.Is(err, sessions.ErrNotFound) {
+	if _, err := app.store.Get(context.Background(), saved.ID); !errors.Is(err, sessions2.ErrNotFound) {
 		t.Errorf("Get deleted session error = %v, want sessions.ErrNotFound", err)
 	}
 	page := httptest.NewRecorder()
@@ -1200,8 +1200,8 @@ func TestShowRendersOneClickRefreshIntervals(t *testing.T) {
 
 	// A deletable saved session exercises the action URLs that only render
 	// when saved history exists.
-	if _, err := app.store.Create(context.Background(), sessions.Record{
-		ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", DatabaseFile: "/saved/index.sqlite", Status: sessions.StatusPaused,
+	if _, err := app.store.Create(context.Background(), sessions2.Record{
+		ID: "paused-session", AgentID: "agent-paused", RootDirectory: "/saved/files", DatabaseFile: "/saved/index.sqlite", Status: sessions2.StatusPaused,
 	}); err != nil {
 		t.Fatalf("Create saved session: %v", err)
 	}
@@ -1265,14 +1265,14 @@ func refreshButton(body string, interval int) string {
 }
 
 func TestPendingReporterRefreshesDashboardQueueAndOrigins(t *testing.T) {
-	store, err := sessions.OpenStore(filepath.Join(t.TempDir(), "task-sessions.sqlite"))
+	store, err := sessions2.OpenStore(filepath.Join(t.TempDir(), "task-sessions.sqlite"))
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)
 	}
 	defer store.Close()
 
-	record, err := store.Create(context.Background(), sessions.Record{
-		AgentID: "agent", RootDirectory: "/files", DatabaseFile: "/data/index.sqlite", Status: sessions.StatusActive,
+	record, err := store.Create(context.Background(), sessions2.Record{
+		AgentID: "agent", RootDirectory: "/files", DatabaseFile: "/data/index.sqlite", Status: sessions2.StatusActive,
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -1293,33 +1293,33 @@ func TestPendingReporterRefreshesDashboardQueueAndOrigins(t *testing.T) {
 	if len(got) != 3 || got[0].Path != "aa.txt" || got[1].Path != "b.txt" || got[2].Path != "c.txt" {
 		t.Fatalf("PendingProgress = %+v, want refreshed aa.txt, b.txt, c.txt queue", got)
 	}
-	if got[0].Origin != sessions.OriginNew || got[1].Origin != sessions.OriginCarried || got[2].Origin != sessions.OriginNew {
+	if got[0].Origin != sessions2.OriginNew || got[1].Origin != sessions2.OriginCarried || got[2].Origin != sessions2.OriginNew {
 		t.Errorf("refreshed origins = %s, %s, %s, want new, carried, new", got[0].Origin, got[1].Origin, got[2].Origin)
 	}
 }
 
 func TestAccountSettingsEqualityIgnoresIdentityAndIncludesEditableFields(t *testing.T) {
-	base := sessions.DefaultAccountSettings()
+	base := sessions2.DefaultAccountSettings()
 	base.ID = "account-one"
-	if !accountSettingsEqual(base, sessions.AccountSettings{ID: "account-two", Host: base.Host, Port: base.Port,
+	if !accountSettingsEqual(base, sessions2.AccountSettings{ID: "account-two", Host: base.Host, Port: base.Port,
 		Settings: base.Settings, Instructions: base.Instructions, AppendNearestInstructions: base.AppendNearestInstructions}) {
 		t.Fatal("account identity alone must not count as a settings change")
 	}
 
 	mutations := []struct {
 		name   string
-		change func(*sessions.AccountSettings)
+		change func(*sessions2.AccountSettings)
 	}{
-		{"host", func(a *sessions.AccountSettings) { a.Host += "-changed" }},
-		{"port", func(a *sessions.AccountSettings) { a.Port = "8082" }},
-		{"database path", func(a *sessions.AccountSettings) { a.DatabasePath += ".new" }},
-		{"root path", func(a *sessions.AccountSettings) { a.RootPath += "/new" }},
-		{"fileexplorer URL", func(a *sessions.AccountSettings) { a.FileExplorerURL += "/new" }},
-		{"Gateway URL", func(a *sessions.AccountSettings) { a.GatewayURL += "/new" }},
-		{"agent ID", func(a *sessions.AccountSettings) { a.AgentID += "-new" }},
-		{"subdirectory", func(a *sessions.AccountSettings) { a.Subdirectory = "docs" }},
-		{"instructions", func(a *sessions.AccountSettings) { a.Instructions += " changed" }},
-		{"append-nearest", func(a *sessions.AccountSettings) { a.AppendNearestInstructions = !a.AppendNearestInstructions }},
+		{"host", func(a *sessions2.AccountSettings) { a.Host += "-changed" }},
+		{"port", func(a *sessions2.AccountSettings) { a.Port = "8082" }},
+		{"database path", func(a *sessions2.AccountSettings) { a.DatabasePath += ".new" }},
+		{"root path", func(a *sessions2.AccountSettings) { a.RootPath += "/new" }},
+		{"fileexplorer URL", func(a *sessions2.AccountSettings) { a.FileExplorerURL += "/new" }},
+		{"Gateway URL", func(a *sessions2.AccountSettings) { a.GatewayURL += "/new" }},
+		{"agent ID", func(a *sessions2.AccountSettings) { a.AgentID += "-new" }},
+		{"subdirectory", func(a *sessions2.AccountSettings) { a.Subdirectory = "docs" }},
+		{"instructions", func(a *sessions2.AccountSettings) { a.Instructions += " changed" }},
+		{"append-nearest", func(a *sessions2.AccountSettings) { a.AppendNearestInstructions = !a.AppendNearestInstructions }},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.name, func(t *testing.T) {
@@ -1333,7 +1333,7 @@ func TestAccountSettingsEqualityIgnoresIdentityAndIncludesEditableFields(t *test
 }
 
 func TestSharedSettingsAssignmentPreservesAccountOnlyValues(t *testing.T) {
-	account := sessions.AccountSettings{
+	account := sessions2.AccountSettings{
 		ID: "account-id", Host: "127.0.0.1", Port: "8081", Instructions: "account prompt",
 		AppendNearestInstructions: true,
 	}
@@ -1365,7 +1365,7 @@ func TestSaveSettingsPreservesIdentityOnNoopAndRollsBackInvalidRuntimeConfig(t *
 	}
 	defer app.Close()
 
-	post := func(account sessions.AccountSettings, gatewayURL string) *httptest.ResponseRecorder {
+	post := func(account sessions2.AccountSettings, gatewayURL string) *httptest.ResponseRecorder {
 		t.Helper()
 		form := url.Values{
 			"host": {account.Host}, "port": {account.Port}, "database_path": {account.DatabasePath},
@@ -1464,7 +1464,7 @@ func TestSettingsShowsAndResetsInstructionsFromConstantsTable(t *testing.T) {
 	}
 
 	config := testConfig(t, databasePath)
-	initial := sessions.DefaultAccountSettings()
+	initial := sessions2.DefaultAccountSettings()
 	initial.DatabasePath = databasePath
 	initial.RootPath = config.RootPath
 	initial.Instructions = "Current account instructions"

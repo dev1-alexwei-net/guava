@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
 )
 
 func validConfig() Config {

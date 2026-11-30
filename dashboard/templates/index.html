@@ -80,7 +80,7 @@
               <div class="card-body pt-0">
                 {{if eq .ID $.ArmedDeleteID}}
                 <p class="small text-body-secondary mb-2">This permanently deletes the saved history for this session.</p>
-                <form class="d-flex flex-wrap align-items-center gap-2" action="/sessions/delete?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
+                <form class="d-flex flex-wrap align-items-center gap-2" action="/internal/sessions/delete?refresh={{$.Refresh}}&amp;theme={{$.Theme}}" method="post">
                   <input type="hidden" name="session_id" value="{{.ID}}">
                   <input type="hidden" name="confirm" value="yes">
                   <button class="btn btn-danger btn-sm" type="submit">Confirm permanent deletion</button>

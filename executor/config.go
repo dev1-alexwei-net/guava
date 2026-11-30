@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/dev1-alexwei-net/guava/conversations"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
 )
 
 // Config describes the file source and OpenClaw Gateway used by an Executor.

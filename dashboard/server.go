@@ -16,10 +16,10 @@ import (
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 	"github.com/dev1-alexwei-net/guava/executor"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
+	sessions2 "github.com/dev1-alexwei-net/guava/internal/sessions"
 	"github.com/dev1-alexwei-net/guava/internal/version"
 	"github.com/dev1-alexwei-net/guava/internal/web"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
-	"github.com/dev1-alexwei-net/guava/sessions"
 	"github.com/dev1-alexwei-net/guava/tasks"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -31,8 +31,8 @@ var dashboardFiles embed.FS
 type dashboard struct {
 	mu               sync.Mutex
 	controller       *executorController
-	store            *sessions.Store
-	account          sessions.AccountSettings
+	store            *sessions2.Store
+	account          sessions2.AccountSettings
 	config           executor.Config
 	logLevel         slog.Level
 	page             *template.Template
@@ -70,7 +70,7 @@ type dashboardPageData struct {
 }
 
 type settingsPageData struct {
-	Account               sessions.AccountSettings
+	Account               sessions2.AccountSettings
 	SuggestedInstructions string
 	Theme                 string
 	Error                 string
@@ -113,7 +113,7 @@ type savedSessionChoice struct {
 	ID           string
 	AgentID      string
 	Subdirectory string
-	Status       sessions.Status
+	Status       sessions2.Status
 	StatusClass  string
 	UpdatedAt    string
 	CanResume    bool
@@ -125,23 +125,23 @@ func defaultSessionStorePath(databasePath string) string {
 }
 
 func newDashboard(config executor.Config, logLevel slog.Level, sessionStorePath string) (*dashboard, error) {
-	settings := sessions.DefaultAccountSettings()
+	settings := sessions2.DefaultAccountSettings()
 	settings.Settings = config.Settings
 	return newDashboardWithAccountSettings(config, logLevel, sessionStorePath, settings)
 }
 
-func newDashboardWithAccountSettings(config executor.Config, logLevel slog.Level, sessionStorePath string, initial sessions.AccountSettings, accountFlow ...bool) (*dashboard, error) {
+func newDashboardWithAccountSettings(config executor.Config, logLevel slog.Level, sessionStorePath string, initial sessions2.AccountSettings, accountFlow ...bool) (*dashboard, error) {
 	if sessionStorePath == "" {
 		storeDatabasePath := config.DatabasePath
 		if storeDatabasePath == "" {
-			storeDatabasePath = sessions.DefaultAccountSettings().DatabasePath
+			storeDatabasePath = sessions2.DefaultAccountSettings().DatabasePath
 		}
 		sessionStorePath = defaultSessionStorePath(storeDatabasePath)
 	}
 	if filepath.Clean(sessionStorePath) == filepath.Clean(config.DatabasePath) {
 		return nil, fmt.Errorf("task session metadata database must be separate from the fileexplorer database")
 	}
-	store, err := sessions.OpenStore(sessionStorePath)
+	store, err := sessions2.OpenStore(sessionStorePath)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 	respondRedirect(w, r, url.Values{"notice": {"settings_saved"}})
 }
 
-func (form accountSettingsForm) accountSettings() sessions.AccountSettings {
+func (form accountSettingsForm) accountSettings() sessions2.AccountSettings {
 	form.Host = strings.TrimSpace(form.Host)
 	form.Port = strings.TrimSpace(form.Port)
 	form.Settings.DatabasePath = strings.TrimSpace(form.Settings.DatabasePath)
@@ -283,7 +283,7 @@ func (form accountSettingsForm) accountSettings() sessions.AccountSettings {
 	form.Settings.GatewayURL = strings.TrimSpace(form.Settings.GatewayURL)
 	form.Settings.AgentID = strings.TrimSpace(form.Settings.AgentID)
 	form.Settings.Subdirectory = strings.TrimSpace(form.Settings.Subdirectory)
-	return sessions.AccountSettings{
+	return sessions2.AccountSettings{
 		Host: form.Host, Port: form.Port, Settings: form.Settings, Instructions: form.Instructions,
 		AppendNearestInstructions: form.AppendNearestInstructions == "on",
 	}
@@ -314,7 +314,7 @@ func accountSettingsFromForm(c *gin.Context) (accountSettingsForm, error) {
 	return form, nil
 }
 
-func accountSettingsEqual(a, b sessions.AccountSettings) bool {
+func accountSettingsEqual(a, b sessions2.AccountSettings) bool {
 	a.ID = ""
 	b.ID = ""
 	return a == b
@@ -372,7 +372,7 @@ func (d *dashboard) pendingFiles(ctx context.Context, sessionID string) []pendin
 	}
 	rows := make([]pendingFileRow, 0, len(files))
 	for _, file := range files {
-		rows = append(rows, pendingFileRow{Path: file.Path, Carried: file.Origin == sessions.OriginCarried})
+		rows = append(rows, pendingFileRow{Path: file.Path, Carried: file.Origin == sessions2.OriginCarried})
 	}
 	return rows
 }
@@ -389,13 +389,13 @@ func (d *dashboard) savedSessions(ctx context.Context) ([]savedSessionChoice, er
 	for _, record := range records {
 		statusClass := "text-bg-secondary"
 		switch record.Status {
-		case sessions.StatusActive:
+		case sessions2.StatusActive:
 			statusClass = "text-bg-primary"
-		case sessions.StatusPaused:
+		case sessions2.StatusPaused:
 			statusClass = "text-bg-warning"
-		case sessions.StatusEnded:
+		case sessions2.StatusEnded:
 			statusClass = "text-bg-success"
-		case sessions.StatusFailed:
+		case sessions2.StatusFailed:
 			statusClass = "text-bg-danger"
 		}
 		choices = append(choices, savedSessionChoice{
@@ -405,8 +405,8 @@ func (d *dashboard) savedSessions(ctx context.Context) ([]savedSessionChoice, er
 			Status:       record.Status,
 			StatusClass:  statusClass,
 			UpdatedAt:    record.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"),
-			CanResume:    record.Status != sessions.StatusActive,
-			CanDelete:    record.Status != sessions.StatusActive,
+			CanResume:    record.Status != sessions2.StatusActive,
+			CanDelete:    record.Status != sessions2.StatusActive,
 		})
 	}
 	return choices, nil

@@ -18,8 +18,8 @@ import (
 
 	"github.com/dev1-alexwei-net/guava/conversations"
 	"github.com/dev1-alexwei-net/guava/executor"
-	"github.com/dev1-alexwei-net/guava/launchsettings"
-	"github.com/dev1-alexwei-net/guava/sessions"
+	"github.com/dev1-alexwei-net/guava/internal/launchsettings"
+	"github.com/dev1-alexwei-net/guava/internal/sessions"
 	"github.com/gin-gonic/gin"
 )
 

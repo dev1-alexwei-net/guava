@@ -16,7 +16,7 @@ import (
 // filesystem root, so every result is a valid value for Config.Subdirectory.
 //
 // The database is opened read-only and never modified, so the method is safe
-// to call against the -database a caller such as cmd/executor-dashboard
+// to call against the -database a caller such as cmd/dashboard
 // already received at startup. The database file must already exist.
 func ListSubdirectories(ctx context.Context, databasePath string) ([]string, error) {
 	if ctx == nil {

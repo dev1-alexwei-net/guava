@@ -27,7 +27,7 @@ import (
 
 // rawCLIArgs models the raw dump of a server command line, including an
 // argument with spaces, to prove the page data carries it verbatim.
-const rawCLIArgs = `executor-dashboard -database "/var/lib/fileexplorer.sqlite" -root /srv/files -agent-id executor-agent`
+const rawCLIArgs = `dashboard -database "/var/lib/fileexplorer.sqlite" -root /srv/files -agent-id executor-agent`
 
 func testConfig(t *testing.T, databasePath string) executor.Config {
 	t.Helper()

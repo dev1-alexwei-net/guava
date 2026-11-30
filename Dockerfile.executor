@@ -15,7 +15,6 @@ COPY executor/ ./executor/
 COPY conversations/ ./conversations/
 COPY tasks/ ./tasks/
 COPY sessions/ ./sessions/
-COPY cmd/executor-dashboard/ ./cmd/executor-dashboard/
 COPY internal/ ./internal/
 COPY launchsettings/ ./launchsettings/
 RUN mkdir -p /out && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/dev1-alexwei-net/guava/internal/version.SemVer=${VERSION}" -o /out/executor ./cmd/executor
@@ -25,7 +24,7 @@ FROM alpine:3.23
 
 RUN apk add --no-cache ca-certificates
 COPY --from=build /out/executor /usr/local/bin/executor
-COPY --from=build /out/executor-dashboard /usr/local/bin/executor-dashboard
+COPY --from=build /out/dashboard /usr/local/bin/dashboard
 
 WORKDIR /app
 EXPOSE 8081

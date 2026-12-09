@@ -77,8 +77,6 @@ docker run --rm -p 8081:8081 \
 
 The examples assume the Gateway is reachable at `host.docker.internal:18789` and the fileexplorer service is reachable as `http://fileexplorer:8080`; change these URLs and host/container networking as needed. The executor refreshes fileexplorer between file routines so newly created files can be discovered during the same run. Set `OPENCLAW_AUTH_TOKEN` in the host environment when Gateway bearer authentication is enabled. The executor's `-verify-tls` flag opts into standard certificate and hostname verification.
 
-The executor stores a private 32-byte HMAC secret beside the fileexplorer database as `<database>.responses-session-key`. Keep this file persistent and private to preserve opaque OpenResponses session identifiers across restarts; the data volume must be writable by the executor.
-
 ## Releasing
 
 There are two ways to publish a numbered release, both through the **Publish container images** workflow:

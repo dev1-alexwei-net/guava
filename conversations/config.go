@@ -14,18 +14,13 @@ import (
 // service. Task source configuration belongs to the caller that creates a
 // tasks.TaskProvider.
 type Config struct {
-	GatewayURL string
-	AgentID    string
-	// SessionKeySecret is the private, stable key used to derive opaque
-	// Gateway session keys from task IDs. Callers should persist it securely
-	// when session continuity across service restarts is required. When nil,
-	// the service creates an ephemeral key that is stable only for its lifetime.
-	SessionKeySecret []byte
-	AuthToken        string
-	HTTPClient       *http.Client
-	Logger           *slog.Logger
-	CLIArgs          string
-	Subdirectory     string
+	GatewayURL   string
+	AgentID      string
+	AuthToken    string
+	HTTPClient   *http.Client
+	Logger       *slog.Logger
+	CLIArgs      string
+	Subdirectory string
 }
 
 // TokenWaiter is the rate-limiter seam used by the OpenResponses client.

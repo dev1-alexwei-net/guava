@@ -2,7 +2,6 @@ package conversations
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,7 +22,6 @@ type Options struct {
 // Service is the central conversation runner and session-summary owner.
 type Service struct {
 	config             Config
-	sessionKeySecret   []byte
 	mu                 sync.Mutex
 	status             string
 	startedAt          time.Time
@@ -48,20 +46,11 @@ func NewWithOptions(config Config, options Options) (*Service, error) {
 	if config.HTTPClient == nil {
 		config.HTTPClient = http.DefaultClient
 	}
-	if len(config.SessionKeySecret) == 0 {
-		config.SessionKeySecret = make([]byte, 32)
-		if _, err := rand.Read(config.SessionKeySecret); err != nil {
-			return nil, fmt.Errorf("generate OpenResponses session key secret: %w", err)
-		}
-	} else if len(config.SessionKeySecret) < 32 {
-		return nil, errors.New("OpenResponses session key secret must be at least 32 bytes")
-	}
-	config.SessionKeySecret = append([]byte(nil), config.SessionKeySecret...)
 	tokens := options.TokenWaiter
 	if tokens == nil {
 		tokens = newConversationTokenWaiter()
 	}
-	return &Service{config: config, sessionKeySecret: config.SessionKeySecret, status: StatusIdle, conversationTokens: tokens, retryWait: options.RetryWait}, nil
+	return &Service{config: config, status: StatusIdle, conversationTokens: tokens, retryWait: options.RetryWait}, nil
 }
 
 // Run consumes tasks and prompts in provider order and runs each conversation

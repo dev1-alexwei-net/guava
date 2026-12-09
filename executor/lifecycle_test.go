@@ -40,7 +40,7 @@ func (p *lifecycleTestProvider) Close() error {
 
 func lifecycleTestService(t *testing.T) *conversations.Service {
 	t.Helper()
-	service, err := conversations.New(conversationConfig(validConfig(), nil))
+	service, err := conversations.New(conversationConfig(validConfig()))
 	require.NoError(t, err)
 	return service
 }

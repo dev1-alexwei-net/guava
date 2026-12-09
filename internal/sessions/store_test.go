@@ -1105,7 +1105,7 @@ func TestDefaultAccountSettingsUseLoopbackAndLocalPaths(t *testing.T) {
 	}
 }
 
-func TestReplaceAccountChangesIdentityAndRemovesSessions(t *testing.T) {
+func TestReplaceAccountPreservesSessionsAndProgress(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
 	if err != nil {
 		require.FailNow(t, fmt.Sprint(err))
@@ -1120,15 +1120,23 @@ func TestReplaceAccountChangesIdentityAndRemovesSessions(t *testing.T) {
 	if err != nil {
 		require.FailNow(t, fmt.Sprint(err))
 	}
+	if _, err := store.SaveFileProgress(ctx, FileProgress{SessionID: session.ID, Path: "keep.md", Status: ProgressPending}); err != nil {
+		require.FailNow(t, fmt.Sprint(err))
+	}
 	updated, err := store.ReplaceAccount(ctx, old.ID, AccountSettings{Host: "0.0.0.0", Port: "8082", Settings: launchsettings.Settings{AgentID: "writer"}, Instructions: "Review each file carefully.", AppendNearestInstructions: false})
 	if err != nil {
 		require.FailNow(t, fmt.Sprint(err))
 	}
-	if updated.ID == old.ID || updated.Host != "0.0.0.0" || updated.Port != "8082" || updated.AgentID != "writer" || updated.Instructions != "Review each file carefully." || updated.AppendNearestInstructions {
-		assert.Failf(t, "test assertion failed", "replacement account = %+v, want new identity and submitted settings", updated)
+	if updated.ID != old.ID || updated.Host != "0.0.0.0" || updated.Port != "8082" || updated.AgentID != "writer" || updated.Instructions != "Review each file carefully." || updated.AppendNearestInstructions {
+		assert.Failf(t, "test assertion failed", "updated account = %+v, want same identity and submitted settings", updated)
 	}
-	if _, err := store.Get(ctx, session.ID); !errors.Is(err, ErrNotFound) {
-		assert.Failf(t, "test assertion failed", "old account session lookup = %v, want ErrNotFound", err)
+	loaded, err := store.Get(ctx, session.ID)
+	if err != nil || loaded.AccountID != updated.ID {
+		assert.Failf(t, "test assertion failed", "saved session after account update = %+v, %v; want preserved and linked to %q", loaded, err, updated.ID)
+	}
+	progress, err := store.ListFileProgress(ctx, session.ID)
+	if err != nil || len(progress) != 1 || progress[0].Path != "keep.md" {
+		assert.Failf(t, "test assertion failed", "file progress after account update = %+v, %v; want keep.md preserved", progress, err)
 	}
 	current, err := store.EnsureAccount(ctx, AccountSettings{})
 	if err != nil || current.ID != updated.ID {
@@ -1154,7 +1162,7 @@ func TestStoreMappedReadsPropagateCancellation(t *testing.T) {
 	}
 }
 
-func TestReplaceAccountRollsBackWhenMappedInsertFails(t *testing.T) {
+func TestReplaceAccountRollsBackWhenUpdateFails(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "sessions.sqlite"))
 	if err != nil {
 		require.FailNow(t, fmt.Sprint(err))
@@ -1174,8 +1182,8 @@ func TestReplaceAccountRollsBackWhenMappedInsertFails(t *testing.T) {
 	if _, err := store.SaveFileProgress(ctx, FileProgress{SessionID: session.ID, Path: "keep.md", Status: ProgressPending}); err != nil {
 		require.FailNow(t, fmt.Sprint(err))
 	}
-	if _, err := store.db.Exec(`CREATE TRIGGER reject_account_insert BEFORE INSERT ON executor_accounts
-		BEGIN SELECT RAISE(ABORT, 'test insert failure'); END`); err != nil {
+	if _, err := store.db.Exec(`CREATE TRIGGER reject_account_update BEFORE UPDATE ON executor_accounts
+		BEGIN SELECT RAISE(ABORT, 'test update failure'); END`); err != nil {
 		require.FailNow(t, fmt.Sprint(err))
 	}
 	if _, err := store.ReplaceAccount(ctx, account.ID, AccountSettings{Host: "127.0.0.2"}); err == nil {

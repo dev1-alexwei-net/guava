@@ -133,7 +133,12 @@ func (e *Executor) WithSubdirectory(subdirectory string) (*Executor, error) {
 // Keeping construction here ensures the base and subdirectory-scoped executor
 // use the same conversation dependencies and lifecycle owner.
 func newExecutor(config Config) (*Executor, error) {
-	service, err := conversations.New(conversationConfig(config))
+	secretPath := filepath.Clean(config.DatabasePath) + ".responses-session-key"
+	secret, err := loadOrCreateSessionKeySecret(secretPath)
+	if err != nil {
+		return nil, fmt.Errorf("load OpenResponses session key secret: %w", err)
+	}
+	service, err := conversations.New(conversationConfig(config, secret))
 	if err != nil {
 		return nil, err
 	}
@@ -236,8 +241,8 @@ func validateBaseURL(field, value string) error {
 	return nil
 }
 
-func conversationConfig(config Config) conversations.Config {
-	return conversations.Config{GatewayURL: config.GatewayURL, AgentID: config.AgentID, AuthToken: config.AuthToken, HTTPClient: config.HTTPClient, Logger: config.Logger, CLIArgs: config.CLIArgs, Subdirectory: config.Subdirectory}
+func conversationConfig(config Config, sessionKeySecret []byte) conversations.Config {
+	return conversations.Config{SessionKeySecret: sessionKeySecret, GatewayURL: config.GatewayURL, AgentID: config.AgentID, AuthToken: config.AuthToken, HTTPClient: config.HTTPClient, Logger: config.Logger, CLIArgs: config.CLIArgs, Subdirectory: config.Subdirectory}
 }
 
 // LevelTrace is the level used for full raw Gateway response bodies.

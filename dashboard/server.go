@@ -72,6 +72,7 @@ type dashboardPageData struct {
 type settingsPageData struct {
 	Account               sessions2.AccountSettings
 	SuggestedInstructions string
+	Refresh               int
 	Theme                 string
 	Error                 string
 }
@@ -218,7 +219,7 @@ func (d *dashboard) showSettings(c *gin.Context) {
 	w, r := c.Writer, c.Request
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	data := settingsPageData{Account: d.account, Theme: parseTheme(c.Request.URL.Query().Get("theme")), Error: c.Request.URL.Query().Get("error")}
+	data := settingsPageData{Account: d.account, Refresh: parseRefresh(c.Request.URL.Query().Get("refresh")), Theme: parseTheme(c.Request.URL.Query().Get("theme")), Error: c.Request.URL.Query().Get("error")}
 	suggested, err := tasks.LookupConstant(r.Context(), d.account.DatabasePath, conversations.InstructionsKey)
 	if err != nil {
 		data.Error = "Suggested instructions are unavailable: " + err.Error()
@@ -249,7 +250,9 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 		return
 	}
 	if accountSettingsEqual(d.account, settings) {
-		respondRedirect(w, r, url.Values{"notice": {"settings_unchanged"}})
+		query := redirectQuery(r)
+		query.Set("notice", "settings_unchanged")
+		respondRedirect(w, r, query)
 		return
 	}
 	config := d.config
@@ -271,7 +274,9 @@ func (d *dashboard) saveSettings(c *gin.Context) {
 	d.account = updated
 	d.config = config
 	d.databasePath = updated.DatabasePath
-	respondRedirect(w, r, url.Values{"notice": {"settings_saved"}})
+	query := redirectQuery(r)
+	query.Set("notice", "settings_saved")
+	respondRedirect(w, r, query)
 }
 
 func (form accountSettingsForm) accountSettings() sessions2.AccountSettings {
@@ -321,10 +326,7 @@ func accountSettingsEqual(a, b sessions2.AccountSettings) bool {
 }
 
 func redirectSettings(w http.ResponseWriter, r *http.Request, err error) {
-	query := url.Values{}
-	if theme := parseTheme(r.URL.Query().Get("theme")); theme == "dark" {
-		query.Set("theme", theme)
-	}
+	query := redirectQuery(r)
 	if err != nil {
 		query.Set("error", err.Error())
 	}

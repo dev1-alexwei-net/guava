@@ -129,8 +129,8 @@ func withAccountDefaults(settings AccountSettings) AccountSettings {
 	return settings
 }
 
-// ReplaceAccount atomically replaces the current account and its saved history.
-// A failed replacement leaves the old account and sessions intact.
+// ReplaceAccount atomically updates the current account without changing its
+// identity, so saved sessions remain associated with it.
 func (s *Store) ReplaceAccount(ctx context.Context, accountID string, settings AccountSettings) (AccountSettings, error) {
 	if s == nil || s.db == nil {
 		return AccountSettings{}, errors.New("task session store is not open")
@@ -139,43 +139,33 @@ func (s *Store) ReplaceAccount(ctx context.Context, accountID string, settings A
 		return AccountSettings{}, errors.New("executor account ID is required")
 	}
 	settings = withAccountDefaults(settings)
-	id, err := newID()
-	if err != nil {
-		return AccountSettings{}, fmt.Errorf("generate account UUID: %w", err)
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return AccountSettings{}, fmt.Errorf("begin executor account replacement: %w", err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_file_progress WHERE session_id IN (SELECT id FROM task_sessions WHERE account_id = ?)`, accountID); err != nil {
-		return AccountSettings{}, fmt.Errorf("delete previous executor account session progress: %w", err)
-	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM executor_accounts WHERE id = ? AND singleton = 1`, accountID)
+	result, err := tx.ExecContext(ctx, `
+		UPDATE executor_accounts
+		SET host = ?, port = ?, database_path = ?, root_path = ?, fileexplorer_url = ?, gateway_url = ?,
+			agent_id = ?, subdirectory = ?, instructions = ?, append_nearest_instructions = ?
+		WHERE id = ? AND singleton = 1
+	`, settings.Host, settings.Port, settings.DatabasePath, settings.RootPath, settings.FileExplorerURL,
+		settings.GatewayURL, settings.AgentID, settings.Subdirectory, settings.Instructions,
+		settings.AppendNearestInstructions, accountID)
 	if err != nil {
-		return AccountSettings{}, fmt.Errorf("delete previous executor account: %w", err)
+		return AccountSettings{}, fmt.Errorf("update executor account: %w", err)
 	}
-	deleted, err := result.RowsAffected()
+	updated, err := result.RowsAffected()
 	if err != nil {
-		return AccountSettings{}, fmt.Errorf("check previous executor account deletion: %w", err)
+		return AccountSettings{}, fmt.Errorf("check executor account update: %w", err)
 	}
-	if deleted == 0 {
+	if updated == 0 {
 		return AccountSettings{}, fmt.Errorf("%w: %q", ErrAccountNotFound, accountID)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO executor_accounts
-			(id, singleton, host, port, database_path, root_path, fileexplorer_url, gateway_url, agent_id, subdirectory,
-			 instructions, append_nearest_instructions, created_at)
-		VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
-	`, id, settings.Host, settings.Port, settings.DatabasePath, settings.RootPath,
-		settings.FileExplorerURL, settings.GatewayURL, settings.AgentID, settings.Subdirectory,
-		settings.Instructions, settings.AppendNearestInstructions); err != nil {
-		return AccountSettings{}, fmt.Errorf("create replacement executor account: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return AccountSettings{}, fmt.Errorf("commit executor account replacement: %w", err)
 	}
-	settings.ID = id
+	settings.ID = accountID
 	return settings, nil
 }
 

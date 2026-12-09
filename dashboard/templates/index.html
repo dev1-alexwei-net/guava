@@ -13,7 +13,7 @@
   <div class="container py-2 d-flex justify-content-between gap-3">
     <span class="navbar-brand fw-semibold">Executor dashboard</span>
     <div class="d-flex align-items-center gap-2">
-      <a class="btn btn-outline-primary btn-sm" href="/settings?theme={{.Theme}}">Account settings</a>
+      <a class="btn btn-outline-primary btn-sm" href="/settings?refresh={{.Refresh}}&amp;theme={{.Theme}}">Account settings</a>
       <form action="/" method="get">
         <input type="hidden" name="refresh" value="{{.Refresh}}">
         <button class="btn btn-outline-secondary btn-sm" type="submit" name="theme" value="{{.NextTheme}}">Switch to {{.NextTheme}} mode</button>
@@ -84,10 +84,10 @@
                 <input type="hidden" name="session_id" value="{{.ID}}">
                 <input type="hidden" name="confirm" value="yes">
                 <button class="btn btn-danger btn-sm" type="submit">Confirm permanent deletion</button>
-                <a class="btn btn-outline-secondary btn-sm" href="/dashboard/static?refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Cancel</a>
+                <a class="btn btn-outline-secondary btn-sm" href="/?refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Cancel</a>
               </form>
               {{else}}
-              <a class="btn btn-outline-danger btn-sm" href="/dashboard/static?arming={{.ID}}&amp;refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Delete saved session</a>
+              <a class="btn btn-outline-danger btn-sm" href="/?arming={{.ID}}&amp;refresh={{$.Refresh}}&amp;theme={{$.Theme}}">Delete saved session</a>
               {{end}}
             </div>
             {{else}}

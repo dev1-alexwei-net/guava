@@ -163,3 +163,13 @@ func TestDeleteRemovesOnlySelectedSessionAndPendingWork(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"keep.txt"}, pending)
 }
+
+func TestSettingsNavigationKeepsDashboardState(t *testing.T) {
+	app, page := newApp(t, testConfig(t, filepath.Join(t.TempDir(), "files.sqlite")), ""), httptest.NewRecorder()
+	app.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/settings?refresh=5&theme=dark", nil))
+	assert.Contains(t, page.Body.String(), `href="/?refresh=5&amp;theme=dark"`)
+	form := url.Values{"host": {app.account.Host}, "port": {app.account.Port}, "database_path": {app.account.DatabasePath}, "root_path": {app.account.RootPath}, "fileexplorer_url": {app.account.FileExplorerURL}, "gateway_url": {app.account.GatewayURL}, "agent_id": {"saved-agent"}}
+	if saved := postForm(t, app, "/settings?refresh=5&theme=dark", form); saved.Header().Get("Location") != "/?notice=settings_saved&refresh=5&theme=dark" {
+		t.Fatal(saved.Header().Get("Location"))
+	}
+}

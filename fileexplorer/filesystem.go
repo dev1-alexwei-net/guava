@@ -406,20 +406,28 @@ func (m *mutations) Upload(parent, name string, source io.Reader) (string, error
 	if _, err := m.filesystem.Resolve(dest); err != nil {
 		return "", err
 	}
-	out, err := m.filesystem.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	temp, err := randomTempName(path.Dir(dest))
 	if err != nil {
-		return "", newInteractionError(http.StatusConflict, "Unable to save upload")
+		return "", newInteractionError(http.StatusInternalServerError, "Unable to save upload")
+	}
+	out, err := m.filesystem.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", newInteractionError(http.StatusInternalServerError, "Unable to save upload")
 	}
 	size, copyErr := io.Copy(out, io.LimitReader(source, maxUploadSize+1))
 	closeErr := out.Close()
-	if copyErr == nil && closeErr == nil && size <= maxUploadSize {
-		return current, nil
+	if copyErr != nil || closeErr != nil || size > maxUploadSize {
+		_ = m.filesystem.Remove(temp)
+		if size > maxUploadSize {
+			return "", newInteractionError(http.StatusBadRequest, "Invalid upload")
+		}
+		return "", newInteractionError(http.StatusInternalServerError, "Unable to save upload")
 	}
-	_ = m.filesystem.Remove(dest)
-	if size > maxUploadSize {
-		return "", newInteractionError(http.StatusBadRequest, "Invalid upload")
+	if err := m.filesystem.Rename(temp, dest); err != nil {
+		_ = m.filesystem.Remove(temp)
+		return "", newInteractionError(http.StatusInternalServerError, "Unable to save upload")
 	}
-	return "", newInteractionError(http.StatusInternalServerError, "Unable to save upload")
+	return current, nil
 }
 
 // SaveText atomically replaces a text file while preserving its permission bits.

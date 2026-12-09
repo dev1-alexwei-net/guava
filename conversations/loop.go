@@ -2,6 +2,9 @@ package conversations
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,17 +15,24 @@ import (
 
 const completionMarker = "<complete />"
 
-// conversationSessionKey returns the explicit agent-scoped Gateway session
-// key for a file conversation, or "" for a conversation with no file. The
-// custom "guava:" namespace keeps the key outside Gateway-reserved
-// namespaces, and the same key routes every turn for this file to one agent
-// session even when a turn fails without returning a response id.
-func conversationSessionKey(agentID, taskID string) string {
+// conversationSessionKey returns an explicit agent-scoped Gateway key for a
+// file conversation, or "" for a conversation with no file. HMAC prevents
+// disclosing or feasibly recovering the source task ID from the external key.
+func conversationSessionKey(agentID, taskID string, secret []byte) string {
 	if agentID == "" || taskID == "" {
 		return ""
 	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte("guava:openresponses-session-key:v1\x00"))
+	_, _ = mac.Write([]byte(agentID))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(taskID))
 	format, _ := LookupConstant(ConversationSessionKeyTemplateKey)
-	return fmt.Sprintf(format, agentID, taskID)
+	return fmt.Sprintf(format, agentID, hex.EncodeToString(mac.Sum(nil)))
+}
+
+func (s *Service) sessionKey(taskID string) string {
+	return conversationSessionKey(s.config.AgentID, taskID, s.sessionKeySecret)
 }
 
 func (s *Service) RunPrompt(ctx context.Context, taskID, initialInput string) error {
@@ -34,7 +44,7 @@ func (s *Service) RunPrompt(ctx context.Context, taskID, initialInput string) er
 	}
 	client := responsesClient{config: s.config, tokens: s.conversationTokenWaiter()}
 	input := initialInput
-	sessionKey := conversationSessionKey(s.config.AgentID, taskID)
+	sessionKey := s.sessionKey(taskID)
 	previousResponseID := ""
 	turn := 0
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"html/template"
 	"io"
 	"net/http"
@@ -23,7 +24,21 @@ type renderer struct {
 }
 
 func newRenderer() *renderer {
-	return &renderer{page: template.Must(template.ParseFS(pageFiles, "templates/index.html"))}
+	page := template.New("index.html").Funcs(template.FuncMap{"formatFileSize": formatFileSize})
+	return &renderer{page: template.Must(page.ParseFS(pageFiles, "templates/index.html"))}
+}
+
+func formatFileSize(size int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	value, unit := float64(size), 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d %s", size, units[unit])
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
 type pageData struct {

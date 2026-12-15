@@ -36,44 +36,33 @@
     }
     .entry-type-icon.file { color: var(--bs-secondary-color); }
     .entry-type-icon svg { display: block; width: 1.25rem; height: 1.25rem; }
-    /* Keep the action cluster out of the filename's layout flow. The entry is
-       its containing block; the opaque surface keeps controls legible when
-       they overlap a long name. Do not clip the row: focus rings must remain
-       visible. */
-    li.list-group-item.entry-row { position: relative; min-block-size: 5rem; }
+    /* Keep the action cluster in normal flow under the entry name so long or
+       narrow labels remain readable. Hidden hover controls still reserve their
+       space, keeping row height stable when they are revealed. */
     li.list-group-item.entry-row .row-actions {
-      position: absolute;
-      inset-block-start: 50%;
-      inset-inline-end: .75rem;
-      transform: translateY(-50%);
-      z-index: 1;
-      max-inline-size: calc(100% - 1.5rem);
+      max-inline-size: 100%;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: flex-start;
       gap: .5rem;
-      padding: .25rem;
-      border-radius: var(--bs-border-radius);
-      background-color: var(--bs-body-bg);
+      margin-block-start: .75rem;
     }
-    /* Three primary file actions and the More disclosure fit in a compact
-       two-by-two grid on narrow screens; reserve height for touch targets. */
+    /* Use a two-column action grid on narrow screens; touch targets keep
+       their separate minimum size below. */
     @media (max-width: 575.98px) {
-      li.list-group-item.entry-row-file { min-block-size: 8.5rem; }
       li.list-group-item.entry-row .row-actions {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        inline-size: max-content;
+        inline-size: 100%;
       }
       li.list-group-item.entry-row .row-actions .btn { inline-size: 100%; }
     }
     /* Row action cluster (#180): apply the #178 interaction contract on
-       hover-capable devices — the absolutely positioned cluster rests calm
-       and is revealed by the row's :hover or :focus-within. Its visibility
-       does not change row layout. Outside this query the cluster stays fully
-       visible for touch and other non-hover devices (#181). The reveal is
-       pure CSS, so it can never trap focus. */
+       hover-capable devices — the in-flow cluster rests calm and is revealed
+       by the row's :hover or :focus-within. Its reserved space prevents layout
+       shifts. Outside this query the cluster stays visible for touch (#181).
+       The reveal is pure CSS, so it can never trap focus. */
     @media (hover: hover) {
       li.list-group-item .row-actions { opacity: 0; visibility: hidden; transition: opacity .15s ease; }
       li.list-group-item:hover .row-actions { opacity: 1; visibility: visible; }

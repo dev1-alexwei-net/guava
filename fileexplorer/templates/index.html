@@ -25,6 +25,8 @@
        The bound is kept at lg and up, so the sticky two-column layout is
        unchanged. */
     .preview-content { max-height: 480px; }
+    /* Let long path components wrap inside the breadcrumb on narrow screens. */
+    .breadcrumb-item { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
     /* Compact, theme-aware entry type icons keep the row scannable without
        relying on small filled pills or color alone. */
     .entry-type-icon {
